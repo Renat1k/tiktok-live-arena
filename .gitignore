@@ -1,0 +1,11 @@
+/data/
+/node_modules/
+/*.zip
+/public/assets/fonts/
+/public/css/fonts.css
+/.env
+/.env.*
+!/.env.example
+*.log
+Thumbs.db
+.DS_Store

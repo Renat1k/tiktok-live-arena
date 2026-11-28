@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TikTok Live — Territory Arena</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-layout">
+    <!-- 9:16 TikTok Live Stream Viewport -->
+    <main class="stream-wrapper">
+      <div class="stream-frame" id="streamFrame">
+        <!-- TOP: Rotating Top-3 Leaderboard -->
+        <header class="top-leaderboard">
+          <div class="lb-header">
+            <div class="lb-tabs" id="lbTabs">
+              <button class="lb-tab active" data-mode="cells">🟦 Cells</button>
+              <button class="lb-tab" data-mode="wins">🏆 Wins</button>
+              <button class="lb-tab" data-mode="donations">💎 Gifts</button>
+            </div>
+            <div class="lb-right-meta">
+              <span class="round-timer" id="roundTimer">⏱ 05:00</span>
+              <span class="lb-live-badge">● LIVE</span>
+            </div>
+          </div>
+          <div class="lb-progress-track">
+            <div class="lb-progress-bar" id="lbProgressBar"></div>
+          </div>
+
+          <div class="podium" id="podium">
+            <!-- #2 Left -->
+            <div class="podium-slot slot-2" id="podiumSlot2">
+              <div class="podium-rank">#2</div>
+              <div class="podium-avatar small" id="avatar2">?</div>
+              <div class="podium-name" id="name2">—</div>
+              <div class="podium-stat" id="stat2">0</div>
+            </div>
+
+            <!-- #1 Center (Large Avatar + 10s Leader Hold Timer) -->
+            <div class="podium-slot slot-1" id="podiumSlot1">
+              <div class="podium-crown-row">
+                <span class="podium-crown">👑</span>
+                <span class="leader-hold-pill hidden" id="leaderHoldPill">10s</span>
+              </div>
+              <div class="podium-avatar large" id="avatar1">?</div>
+              <div class="podium-name" id="name1">Waiting...</div>
+              <div class="podium-stat" id="stat1">0</div>
+            </div>
+
+            <!-- #3 Right -->
+            <div class="podium-slot slot-3" id="podiumSlot3">
+              <div class="podium-rank">#3</div>
+              <div class="podium-avatar small" id="avatar3">?</div>
+              <div class="podium-name" id="name3">—</div>
+              <div class="podium-stat" id="stat3">0</div>
+            </div>
+          </div>
+        </header>
+
+        <!-- TERRITORY PERCENTAGE BAR + CURRENT MODE -->
+        <div class="territory-bar-wrap">
+          <div class="mode-pill-row">
+            <span class="mode-badge" id="currentModeBadge">⚔️ Arcade</span>
+            <span class="territory-pct-label" id="territoryTopPct">Map: 0%</span>
+          </div>
+          <div class="territory-bar" id="territoryBar"></div>
+        </div>
+
+        <!-- MIDDLE: Game Arena + Right Info Sidebar -->
+        <section class="middle-stage">
+          <div class="arena-container" id="arenaContainer">
+            <canvas id="arenaCanvas"></canvas>
+
+            <!-- Event / Elimination Toast Overlay -->
+            <div class="elim-toast-layer" id="elimToastLayer"></div>
+
+            <!-- Empty State Hint -->
+            <div class="arena-hint" id="arenaHint">
+              <div class="hint-icon">🎮</div>
+              <div class="hint-text">Click <b>"Add Player"</b> on the right<br/>to start the battle!</div>
+            </div>
+
+            <!-- Winner Overlay -->
+            <div class="winner-overlay hidden" id="winnerOverlay">
+              <div class="winner-card">
+                <div class="winner-trophy" id="winnerReason">🏆 WINNER!</div>
+                <div class="winner-avatar" id="winnerAvatar"></div>
+                <div class="winner-name" id="winnerName">Player</div>
+                <div class="winner-wins" id="winnerWins">1 win</div>
+                <div class="winner-streak hidden" id="winnerStreak">🔥 Streak: x2</div>
+                <div class="winner-countdown" id="winnerCountdown">Next vote in 4...</div>
+              </div>
+            </div>
+
+            <!-- Post-Round Mode Poll Overlay -->
+            <div class="poll-overlay hidden" id="pollOverlay">
+              <div class="poll-card">
+                <div class="poll-title">🗳️ VOTE NEXT MODE!</div>
+                <div class="poll-sub" id="pollTimerText">Type 1, 2 or 3 in chat (10s)</div>
+                <div class="poll-options" id="pollOptions"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Info Strip (Inside 9:16 Frame) -->
+          <aside class="stream-info-rail">
+            <div class="rail-badge round-badge">
+              <span class="rail-label">ROUND</span>
+              <span class="rail-value" id="roundNumber">1</span>
+            </div>
+
+            <div class="rail-badge alive-badge">
+              <span class="rail-label">ALIVE</span>
+              <span class="rail-value" id="aliveCount">0</span>
+            </div>
+
+            <div class="rail-divider"></div>
+
+            <div class="rail-rule">
+              <div class="rule-icon">❤️</div>
+              <div class="rule-title">100 Likes</div>
+              <div class="rule-desc">Join 3×3</div>
+            </div>
+
+            <div class="rail-rule highlight">
+              <div class="rule-icon">🌹</div>
+              <div class="rule-title">Rose</div>
+              <div class="rule-desc">+1 Ball</div>
+            </div>
+
+            <div class="rail-rule speed-rule">
+              <div class="rule-icon">🍩</div>
+              <div class="rule-title">Donut</div>
+              <div class="rule-desc">⚡ x2 10s</div>
+            </div>
+
+            <div class="rail-rule lion-rule">
+              <div class="rule-icon">🦁</div>
+              <div class="rule-title">Lion</div>
+              <div class="rule-desc">🔥 Mega</div>
+            </div>
+
+            <div class="rail-rule bomb-rule">
+              <div class="rule-icon">💣</div>
+              <div class="rule-title">Bomb</div>
+              <div class="rule-desc">5×5 Top</div>
+            </div>
+
+            <div class="rail-rule freeze-rule">
+              <div class="rule-icon">❄️</div>
+              <div class="rule-title">Freeze</div>
+              <div class="rule-desc">Stop 5s</div>
+            </div>
+
+            <div class="rail-rule lightning-rule">
+              <div class="rule-icon">⚡</div>
+              <div class="rule-title">Bolt</div>
+              <div class="rule-desc">+12 Cells</div>
+            </div>
+          </aside>
+        </section>
+
+        <!-- BOTTOM: TikTok Live Chat Area -->
+        <footer class="live-chat">
+          <div class="chat-header">
+            <span>💬 Live Chat</span>
+            <span class="chat-sub">≤ 4 cells = out 💀 • 👑 40% = bonus</span>
+          </div>
+          <div class="chat-messages" id="chatMessages">
+            <div class="chat-msg system">
+              <span class="chat-badge">SYS</span>
+              <span>Arena ready! Send 100 ❤️ to join the game.</span>
+            </div>
+          </div>
+        </footer>
+      </div>
+    </main>
+
+    <!-- OUTSIDE 9:16: Demo Control Panel (Not captured in OBS) -->
+    <aside class="demo-panel">
+      <div class="panel-header">
+        <h1>🎛️ Streamer Demo Panel</h1>
+        <p>Only the 9:16 frame on the left goes to TikTok Live / OBS. Test modes, gifts, and voice here.</p>
+      </div>
+
+      <!-- Mode Switcher -->
+      <div class="panel-card">
+        <h2>🎮 Game Mode</h2>
+        <div class="btn-row">
+          <select id="modeSelect">
+            <option value="arcade" selected>⚔️ Arcade (Free for All)</option>
+            <option value="gender">👧 Girls vs 👦 Boys</option>
+            <option value="countries">🌍 Country Battle (10 Flags)</option>
+            <option value="chaos">⚡ Turbo Chaos (2 Balls)</option>
+          </select>
+          <button class="btn btn-outline" id="btnStartPollNow" style="flex:0.65">🗳️ Vote</button>
+        </div>
+      </div>
+
+      <!-- Spawn Players -->
+      <div class="panel-card">
+        <h2>❤️ Viewer Join</h2>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btnAddPlayer">➕ Add Player (100 ❤️)</button>
+          <button class="btn btn-secondary" id="btnAddFive">👥 +5</button>
+        </div>
+        <div class="input-row">
+          <input type="text" id="customNameInput" placeholder="Viewer name (optional)" maxlength="14" />
+          <button class="btn btn-outline" id="btnAddCustom" style="flex:0.5">Join</button>
+        </div>
+      </div>
+
+      <!-- Gifts / Special Powers -->
+      <div class="panel-card">
+        <h2>🎁 Gift Simulator</h2>
+        <div class="input-row">
+          <select id="giftTargetSelect">
+            <option value="random">🎲 Random alive player</option>
+          </select>
+        </div>
+        <div class="btn-grid-3">
+          <button class="btn btn-gift" id="btnGiftRose">🌹 Rose<br/><small>+1 ball (45s)</small></button>
+          <button class="btn btn-gift btn-speed" id="btnGiftDonut">🍩 Donut<br/><small>⚡ x2 (10s)</small></button>
+          <button class="btn btn-gift btn-lion" id="btnGiftLion">🦁 Lion<br/><small>🔥 Mega (65s)</small></button>
+        </div>
+        <div class="btn-grid-3">
+          <button class="btn btn-gift btn-bomb" id="btnGiftBomb">💣 Bomb<br/><small>5×5 Leader</small></button>
+          <button class="btn btn-gift btn-freeze" id="btnGiftFreeze">❄️ Freeze<br/><small>Stop 5s</small></button>
+          <button class="btn btn-gift btn-lightning" id="btnGiftLightning">⚡ Bolt<br/><small>+12 cells</small></button>
+        </div>
+      </div>
+
+      <!-- Live Arena Expansion & Settings -->
+      <div class="panel-card">
+        <h2>📐 Arena, Timer & Sound</h2>
+        <div class="btn-row">
+          <button class="btn btn-expand" id="btnExpandArena">➕ Expand Map</button>
+          <button class="btn btn-outline" id="btnShrinkArena">➖ Shrink</button>
+        </div>
+        <div class="size-hint">Size: <b id="panelGridSize">28 × 38 (1064 cells)</b> — live resize!</div>
+
+        <div class="setting-row">
+          <label for="speedSlider">Base Speed: <b id="speedValue">1.0x</b></label>
+          <input type="range" id="speedSlider" min="0.5" max="2.5" step="0.1" value="1.0" />
+        </div>
+        <div class="setting-row">
+          <label for="timerDurationSelect">Round Timer:</label>
+          <select id="timerDurationSelect">
+            <option value="300" selected>5 minutes (standard)</option>
+            <option value="180">3 minutes</option>
+            <option value="60">1 minute</option>
+            <option value="20">20 seconds (quick test)</option>
+          </select>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="btnPause">⏸️ Pause</button>
+          <button class="btn btn-outline" id="btnSound">🔇 SFX: Off</button>
+          <button class="btn btn-outline" id="btnVoice">🔇 Voice: Off</button>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-warning" id="btnNewRound">🔄 New Round</button>
+          <button class="btn btn-danger" id="btnResetAll">🗑️ Reset All</button>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-obs" id="btnObsMode">🎥 Clean OBS Mode (9:16)</button>
+        </div>
+      </div>
+
+      <!-- Active Players List -->
+      <div class="panel-card roster-card">
+        <div class="roster-header">
+          <h2>👥 Players in Round</h2>
+          <span class="roster-count" id="rosterCount">0</span>
+        </div>
+        <div class="roster-list" id="rosterList">
+          <div class="roster-empty">No players yet</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <button class="obs-exit-btn hidden" id="btnExitObs" title="Exit OBS Mode (Esc)">🎛️ Panel</button>
+  <script src="game.js"></script>
+</body>
+</html>

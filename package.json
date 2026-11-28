@@ -1,0 +1,14 @@
+{
+  "name": "tiktok-live-arena",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local interactive game overlay for TikTok LIVE",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test",
+    "lint": "node -e \"const { readdirSync } = require('node:fs'); const { join } = require('node:path'); const { spawnSync } = require('node:child_process'); function check(dir, recursive) { for (const entry of readdirSync(dir, { withFileTypes: true })) { const file = join(dir, entry.name); if (recursive && entry.isDirectory()) check(file, true); if (entry.isFile() && /[.](js|cjs|mjs)$/i.test(entry.name)) { const result = spawnSync(process.execPath, ['--check', file], { stdio: 'inherit' }); if (result.error) throw result.error; if (result.status !== 0) process.exitCode = 1; } } } check('.', false); for (const dir of ['server', 'public', 'shared', 'test', 'prototype']) check(dir, true);\""
+  }
+}
