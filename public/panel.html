@@ -25,7 +25,7 @@
     <div class="intro">
       <div>
         <h1>Пульт стримера</h1>
-        <p>Управляйте раундом, проверяйте события и назначайте эффекты подаркам.</p>
+        <p>Добро пожаловать на арену! Управляйте раундом, проверяйте события и назначайте эффекты подаркам.</p>
       </div>
       <div class="overlay-ticket">
         <div class="overlay-heading"><strong>Экран для LIVE Studio</strong><code>9:16</code></div>
@@ -52,7 +52,7 @@
           <button class="button primary" id="connect" type="button" disabled>Подключить TikFinity</button>
           <button class="button plain" id="disconnect" type="button" disabled>Отключить</button>
         </div>
-        <p class="hint endpoint">Сначала запустите <a href="https://tikfinity.com/app/tools/event-api" target="_blank" rel="noopener noreferrer">TikFinity Desktop</a>, укажите @ник в TikFinity и подключите эфир. Адрес событий: <code>ws://localhost:21213/</code>.</p>
+        <p class="hint endpoint">Для реального эфира запустите <a href="https://tikfinity.com/app/tools/event-api" target="_blank" rel="noopener noreferrer">TikFinity Desktop</a> на том же компьютере, укажите в нём @ник и подключите эфир. Адрес событий: <code>ws://localhost:21213/</code>.</p>
       </section>
 
       <section class="station" id="round" aria-labelledby="round-title">
@@ -136,14 +136,15 @@
               <label class="field">Скорость <input name="speed" type="number" min="0.5" max="2.5" step="any" required></label>
               <label class="field">Столбцы <input name="gridCols" type="number" min="14" max="40" required></label>
               <label class="field">Строки <input name="gridRows" type="number" min="18" max="48" required></label>
+              <p class="hint">Для кадра без пустых полей: 24 × 40. Изменение сетки применится в следующем раунде.</p>
               <label class="field">Следующий раунд через, сек. <input name="autoNextRoundSec" type="number" min="3" max="60" required></label>
               <label class="field">Лимит игроков <input name="maxPlayers" type="number" min="2" max="40" required></label>
             </div>
             <div class="settings-group">
               <h3>Вход в игру</h3>
               <label class="field">Команда в чате <input name="joinCommand" maxlength="24" autocomplete="off" required></label>
-              <label class="field">Лайков для входа <input name="likesToJoin" type="number" min="0" max="100000" required></label>
-              <label class="check"><input name="joinViaLikes" type="checkbox">Вход по лайкам</label>
+              <label class="field">Лайков за +1 шар <input name="likesToJoin" type="number" min="0" max="100000" required></label>
+              <label class="check"><input name="joinViaLikes" type="checkbox">Давать шары за лайки активным игрокам</label>
               <label class="check"><input name="giftAutoJoin" type="checkbox">Вход по подарку</label>
               <label class="check"><input name="showJoinHint" type="checkbox">Подсказка для входа</label>
             </div>

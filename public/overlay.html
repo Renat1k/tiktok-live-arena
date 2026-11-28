@@ -1,46 +1,103 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>Клеточная арена • экран эфира</title>
+  <title>Live arena</title>
   <link rel="stylesheet" href="/css/overlay.css">
+  <script defer src="/js/overlay-layout.js"></script>
   <script defer src="/js/game-engine.js"></script>
   <script defer src="/js/overlay.js"></script>
 </head>
 <body>
   <div class="capture-frame">
-  <main id="stage" class="stage">
-    <header class="top">
-      <div class="identity"><span class="tile-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><h1>Клеточная<br>арена</h1></div>
-      <div class="timer"><span>Раунд <b id="roundNumber">1</b><span id="pauseLabel" class="hidden"> · Пауза</span></span><strong id="roundTimer">05:00</strong></div>
-    </header>
-    <section class="score" aria-label="Лидеры раунда">
-      <div class="score-heading"><span>Топ по клеткам</span><span class="board-status"><b id="aliveCount">0</b> в игре <i></i> <b id="viewerCount">0</b> смотрят</span></div>
-      <div class="podium">
-        <div class="podium-item first"><b class="rank">1</b><div id="avatar1" class="avatar"></div><div class="player-info"><strong id="name1">—</strong><small id="stat1">—</small></div></div>
-        <div class="podium-item"><b class="rank">2</b><div id="avatar2" class="avatar"></div><div class="player-info"><strong id="name2">—</strong><small id="stat2">—</small></div></div>
-        <div class="podium-item"><b class="rank">3</b><div id="avatar3" class="avatar"></div><div class="player-info"><strong id="name3">—</strong><small id="stat3">—</small></div></div>
+    <main id="stage" class="stage">
+      <header class="topbar">
+        <div class="side">
+          <div class="live-row">
+            <span class="live-pill"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+            <span class="meta"><b id="viewerCount">0</b> watching</span>
+          </div>
+          <div class="join-box" id="joinHint"></div>
+          <div class="link-row"><span class="link-dot" aria-hidden="true"></span><span id="linkStatus">Connecting…</span></div>
+        </div>
+
+        <div class="leaderboard">
+          <div class="rank-head">
+            <span id="rankTitle">Territory</span>
+            <span class="in-play"><b id="aliveCount">0</b> in play</span>
+          </div>
+          <div class="podium">
+            <div class="podium-item first" id="podiumSlot1"><b class="rank">1</b><div id="avatar1" class="avatar"></div><div class="player-info"><strong id="name1">—</strong><small id="stat1">—</small></div></div>
+            <div class="podium-item" id="podiumSlot2"><b class="rank">2</b><div id="avatar2" class="avatar"></div><div class="player-info"><strong id="name2">—</strong><small id="stat2">—</small></div></div>
+            <div class="podium-item" id="podiumSlot3"><b class="rank">3</b><div id="avatar3" class="avatar"></div><div class="player-info"><strong id="name3">—</strong><small id="stat3">—</small></div></div>
+          </div>
+        </div>
+
+        <div class="timer-box">
+          <span id="pauseLabel" class="pause hidden">Paused</span>
+          <strong id="roundTimer" role="timer" aria-label="Time remaining">05:00</strong>
+          <span class="timer-caption">TIME</span>
+        </div>
+      </header>
+
+      <div class="play-layout">
+        <section class="board" aria-label="Playfield">
+          <div id="arenaContainer">
+            <canvas id="arenaCanvas" aria-label="Territory game board"></canvas>
+            <div class="arena-note" id="arenaHint">
+              <strong>Waiting for players</strong>
+              <span id="emptyHint">Type !join to play</span>
+            </div>
+            <div class="ready-overlay hidden" id="readyOverlay">
+              <div class="ready-card">
+                <div class="ready-kicker">Round starts in</div>
+                <strong id="readyCount"></strong>
+                <ul id="readyPlayers"></ul>
+                <div id="readySummary"></div>
+              </div>
+            </div>
+            <div id="elimToastLayer" aria-live="off"></div>
+            <div class="gift-pop hidden" id="giftAlert"></div>
+            <div class="winner-overlay hidden" id="winnerOverlay">
+              <div class="winner-card">
+                <div id="winnerReason"></div>
+                <div id="winnerAvatar"></div>
+                <strong id="winnerName"></strong>
+                <span id="winnerWins"></span>
+                <span id="winnerStreak" class="hidden"></span>
+                <small id="winnerCountdown"></small>
+              </div>
+            </div>
+            <div id="pollBanner" class="poll-banner hidden"></div>
+          </div>
+        </section>
+
+        <aside class="gift-shelf" aria-label="Gifts and effects">
+          <div class="shelf-title"><h2>Gifts</h2><span id="giftPage"></span></div>
+          <div id="giftViewport"><div id="giftTrack" class="gift-track"></div></div>
+          <div class="shelf-foot">Gifts trigger<br>the effect</div>
+        </aside>
       </div>
-    </section>
-    <section class="board">
-      <div class="board-bar"><span id="territoryTopPct">Занято 0%</span><div id="territoryBar" class="territory-bar" aria-hidden="true"></div><span class="hold hidden" id="leaderHoldPill"></span></div>
-      <div id="arenaContainer">
-        <canvas id="arenaCanvas" aria-label="Игровое поле захвата клеток"></canvas>
-        <div class="empty" id="arenaHint"><div class="empty-symbol" aria-hidden="true"><span></span><span></span><span></span></div><strong>Чья будет карта?</strong><span id="emptyHint">Напиши !join, чтобы сыграть</span></div>
-        <div id="elimToastLayer" aria-live="off"></div>
-        <div class="gift-pop hidden" id="giftAlert"></div>
-        <div class="winner-overlay hidden" id="winnerOverlay"><div class="winner-card"><div id="winnerReason"></div><div id="winnerAvatar"></div><strong id="winnerName"></strong><span id="winnerWins"></span><span id="winnerStreak" class="hidden"></span><small id="winnerCountdown"></small></div></div>
-        <div id="pollBanner" class="poll-banner hidden"></div>
-      </div>
-    </section>
-    <section class="gift-shelf" aria-label="Витрина подарков">
-      <div class="shelf-title"><h2>Подарки и эффекты</h2><span id="giftPage"></span></div>
-      <div id="giftTrack" class="gift-track"></div>
-    </section>
-    <footer><div id="joinHint"><kbd>!join</kbd> <span>Вход в игру</span></div><span id="linkStatus">Подключение…</span></footer>
-  </main>
+
+      <div class="chat-space" id="chatSpace"><div id="chatGuide" class="chat-guide" hidden>Chat area · resize with E</div></div>
+    </main>
   </div>
+
+  <form id="layoutEditor" class="layout-editor" aria-labelledby="layoutTitle" hidden>
+    <h2 id="layoutTitle">Layout editor</h2>
+    <p id="layoutHelp">Leave room for TikTok’s native chat. Press <kbd>E</kbd> to toggle the editor in this window.</p>
+    <div class="layout-field">
+      <label for="chatHeight">Reserved chat height</label>
+      <output id="chatHeightValue" for="chatHeight">300 px</output>
+      <input id="chatHeight" type="range" min="120" max="560" step="1" value="300" aria-describedby="layoutHelp">
+    </div>
+    <div class="layout-actions">
+      <button id="layoutCancel" type="button">Close</button>
+      <button id="layoutSave" type="submit">Save layout</button>
+    </div>
+    <p id="layoutStatus" role="status"></p>
+  </form>
 </body>
 </html>

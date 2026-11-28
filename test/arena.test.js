@@ -48,6 +48,14 @@ test('settings are clamped and the join command is normalized', () => {
   assert.equal(settings.sound, false);
 });
 
+test('chat height defaults to 300 and is clamped to an integer between 120 and 560', () => {
+  assert.equal(sanitizeSettings().chatHeight, 300);
+  assert.equal(sanitizeSettings({ chatHeight: '420' }).chatHeight, 300);
+  assert.equal(sanitizeSettings({ chatHeight: 100 }).chatHeight, 120);
+  assert.equal(sanitizeSettings({ chatHeight: 360.9 }).chatHeight, 360);
+  assert.equal(sanitizeSettings({ chatHeight: 600 }).chatHeight, 560);
+});
+
 test('gift fields are sanitized and image URLs are restricted', () => {
   const gift = sanitizeGift({
     name: '  Test   Gift ',
@@ -97,6 +105,44 @@ test('config store persists gifts and settings', () => {
 
   assert.equal(reloaded.removeGift(added.id), true);
   assert.equal(reloaded.findGift(added.id), null);
+});
+
+test('the old default likes threshold migrates on load and import, but can be set again', () => {
+  const fresh = new ConfigStore().snapshot();
+  assert.equal(fresh.settings.likesToJoin, 200);
+  const { chatHeight, ...oldSettings } = fresh.settings;
+  assert.equal(chatHeight, 300);
+  const legacy = { ...fresh, version: 1, settings: { ...oldSettings, likesToJoin: 100, roundSeconds: 120 } };
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(legacy));
+
+  const store = new ConfigStore();
+  const migrated = store.snapshot();
+  assert.deepEqual(migrated, {
+    ...fresh,
+    settings: { ...fresh.settings, roundSeconds: 120 }
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')), migrated);
+
+  store.updateSettings({ likesToJoin: 100 });
+  assert.equal(new ConfigStore().snapshot().settings.likesToJoin, 100);
+  assert.equal(store.importConfig(legacy).settings.likesToJoin, 200);
+});
+
+test('a custom likes threshold is preserved when loading a legacy config', () => {
+  new ConfigStore();
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify({ version: 1, settings: { likesToJoin: 350 }, gifts: [] }));
+  assert.equal(new ConfigStore().snapshot().settings.likesToJoin, 350);
+});
+
+test('a failed save restores the last persisted config', () => {
+  const store = new ConfigStore();
+  const before = store.snapshot();
+  const nextSeconds = before.settings.roundSeconds === 240 ? 300 : 240;
+  store.save = () => { throw new Error('disk full'); };
+  assert.throws(() => store.updateSettings({ roundSeconds: nextSeconds }), /disk full/);
+  const after = store.snapshot();
+  assert.equal(after.settings.roundSeconds, before.settings.roundSeconds);
+  assert.equal(after.revision, before.revision);
 });
 
 test('unknown live gifts are captured once and images are attached', () => {
@@ -367,6 +413,27 @@ test('local HTTP API and TikFinity event stream', async (t) => {
     assert.equal(preflight.headers['access-control-allow-origin'], undefined);
     assert.equal((await json('/api/settings', 'PATCH', null)).status, 400);
     assert.equal((await json('/api/settings', 'PATCH', { roundSeconds: 90 }, { Origin: origin })).status, 200);
+  });
+
+  await t.test('overlay can save chat height without replacing other settings', async () => {
+    const res = await openResponse(port, '/api/events');
+    try {
+      const messages = sseMessages(res);
+      const hello = (await messages.next()).value;
+      assert.equal(hello.type, 'hello');
+      assert.equal(hello.config.settings.chatHeight, 300);
+
+      const result = await json('/api/settings', 'PUT', { settings: { chatHeight: 420.8 } }, { Origin: origin });
+      assert.equal(result.status, 200);
+      const { config } = result.body;
+      assert.deepEqual(config.settings, { ...hello.config.settings, chatHeight: 420 });
+      const update = (await messages.next()).value;
+      assert.equal(update.type, 'config');
+      assert.deepEqual(update.config, config);
+      assert.deepEqual(new ConfigStore().snapshot(), config);
+    } finally {
+      res.destroy();
+    }
   });
 
   await t.test('catalog import is atomic and preserves manual mappings and images', async () => {

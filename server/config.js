@@ -14,22 +14,24 @@ const DATA_DIR = process.env.ARENA_DATA_DIR
   : path.join(ROOT_DIR, 'data');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
+const CONFIG_VERSION = 2;
 const MAX_GIFTS = 250;
 const MAX_COINS = 10000000;
 
 const DEFAULT_SETTINGS = {
   roundSeconds: 300,
-  gridCols: 28,
-  gridRows: 30,
+  gridCols: 24,
+  gridRows: 40,
   speed: 1,
   sound: false,
-  likesToJoin: 100,
+  likesToJoin: 200,
   joinViaLikes: true,
   giftAutoJoin: true,
   joinCommand: '!join',
   maxPlayers: 24,
   showcaseCount: 4,
   showcaseRotateSec: 6,
+  chatHeight: 300,
   showCoins: true,
   giftAlerts: true,
   autoNextRoundSec: 10,
@@ -179,6 +181,7 @@ function sanitizeSettings(input = {}) {
   settings.maxPlayers = clampInt(settings.maxPlayers, 2, 40, DEFAULT_SETTINGS.maxPlayers);
   settings.showcaseCount = clampInt(settings.showcaseCount, 1, 6, DEFAULT_SETTINGS.showcaseCount);
   settings.showcaseRotateSec = clampInt(settings.showcaseRotateSec, 2, 60, DEFAULT_SETTINGS.showcaseRotateSec);
+  settings.chatHeight = Math.min(560, Math.max(120, Math.trunc(settings.chatHeight)));
   settings.autoNextRoundSec = clampInt(settings.autoNextRoundSec, 3, 60, DEFAULT_SETTINGS.autoNextRoundSec);
   settings.joinCommand = normalizeJoinCommand(settings.joinCommand);
 
@@ -245,20 +248,32 @@ function uniqueById(gifts) {
 
 function createDefaultConfig() {
   return {
-    version: 1,
+    version: CONFIG_VERSION,
     revision: 1,
     settings: sanitizeSettings(DEFAULT_SETTINGS),
     gifts: uniqueById(SEED_GIFTS.map((gift) => ({ ...gift, createdAt: Date.now() })))
   };
 }
 
+function isLegacyConfig(source) {
+  return (source.version ?? 1) < CONFIG_VERSION;
+}
+
 function sanitizeConfig(input) {
   const source = input && typeof input === 'object' ? input : {};
   const gifts = Array.isArray(source.gifts) ? uniqueById(source.gifts) : [];
+  const settings = sanitizeSettings(source.settings);
+  if (isLegacyConfig(source) && source.settings?.likesToJoin === 100) {
+    settings.likesToJoin = DEFAULT_SETTINGS.likesToJoin;
+  }
+  if (isLegacyConfig(source) && settings.gridCols === 28 && settings.gridRows === 30) {
+    settings.gridCols = DEFAULT_SETTINGS.gridCols;
+    settings.gridRows = DEFAULT_SETTINGS.gridRows;
+  }
   return {
-    version: 1,
+    version: CONFIG_VERSION,
     revision: clampInt(source.revision, 0, Number.MAX_SAFE_INTEGER, 1),
-    settings: sanitizeSettings(source.settings),
+    settings,
     gifts
   };
 }
@@ -276,6 +291,7 @@ class ConfigStore {
       return;
     }
 
+    let migrated = false;
     try {
       const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
       const parsed = JSON.parse(raw);
@@ -283,6 +299,7 @@ class ConfigStore {
       if (!Array.isArray(parsed.gifts)) sanitized.gifts = [];
       this.config = sanitized;
       this.config.revision = Math.max(1, sanitized.revision);
+      migrated = isLegacyConfig(parsed);
     } catch {
       const backup = `${CONFIG_PATH}.broken-${Date.now()}`;
       try { fs.copyFileSync(CONFIG_PATH, backup); } catch {}
@@ -290,6 +307,7 @@ class ConfigStore {
       this.config = createDefaultConfig();
       this.save();
     }
+    if (migrated) this.save();
   }
 
   save(config = this.config) {
@@ -305,7 +323,12 @@ class ConfigStore {
 
   bump() {
     this.config.revision = (this.config.revision || 0) + 1;
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      try { this.load(); } catch {}
+      throw error;
+    }
     return this.snapshot();
   }
 
@@ -384,8 +407,14 @@ class ConfigStore {
   importConfig(input) {
     const sanitized = sanitizeConfig(input);
     sanitized.revision = (this.config.revision || 0) + 1;
+    const previous = this.config;
     this.config = sanitized;
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      this.config = previous;
+      throw error;
+    }
     return this.snapshot();
   }
 

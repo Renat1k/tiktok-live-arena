@@ -25,7 +25,7 @@ const GAME_MODES = {
 };
 
 // Constants
-const MIN_SURVIVE_CELLS = 5;          // <= 4 cells -> eliminated
+const MIN_SURVIVE_CELLS = 1;
 const EXTRA_BALL_TTL_MS = 45000;      // Extra normal ball lives 45s
 const BIG_BALL_TTL_MS = 65000;        // Big ball lives 65s
 const LEADER_BONUS_HOLD_SEC = 10;     // Hold #1 (>=40% map) for 10s -> +1 bonus ball
@@ -138,8 +138,8 @@ class TerritoryArenaGame {
 
     this.settings = {
       roundSeconds: Number(options.roundSeconds) || 300,
-      gridCols: Number(options.gridCols) || 28,
-      gridRows: Number(options.gridRows) || 30,
+      gridCols: Number(options.gridCols) || 24,
+      gridRows: Number(options.gridRows) || 40,
       speed: Number(options.speed) || 1,
       likesToJoin: Number.isFinite(Number(options.likesToJoin)) ? Number(options.likesToJoin) : 100,
       joinViaLikes: options.joinViaLikes !== false,
@@ -408,47 +408,22 @@ class TerritoryArenaGame {
     const externalId = String(user.userId || user.externalId || user.id || '').trim() ||
       (name ? `name:${name.toLowerCase()}` : '');
 
-    if (!name && !externalId) return null;
-    if (this.roundEnded) {
-      if (externalId) this.eligible.set(externalId, { ...user, name });
-      if (!options.silent) {
-        this.addFeed('join', name || 'Зритель', '#2B2342', 'уже будет в следующем раунде');
-      }
-      return null;
-    }
-    if (this.getAlivePlayers().length >= this.settings.maxPlayers) {
-      if (!options.silent) {
-        this.showEventToast(null, 'Арена заполнена — следующий раунд скоро', 'bonus');
-      }
-      return null;
-    }
+    if ((!name && !externalId) || this.roundEnded) return null;
 
     const profile = this.getOrCreateProfile({
       name,
       externalId,
+      isBot: options.isBot === true,
       avatarUrl: user.profilePictureUrl || user.avatar || ''
     });
 
-    if (!options.restore && externalId) {
-      this.eligible.set(externalId, { ...user, name: profile.name });
-    }
-
     const existingRP = this.roundPlayers.get(profile.id);
-    if (existingRP && existingRP.alive) {
-      return profile;
-    }
-    if (existingRP && options.source !== 'gift') return null;
+    if (existingRP) return existingRP.alive ? profile : null;
+    if (!profile.isBot && this.humanCount() >= this.settings.maxPlayers) return null;
 
     const center = this.findBest3x3Center();
-    this.roundPlayers.set(profile.id, {
-      id: profile.id,
-      cells: 0,
-      alive: true,
-      ballCount: 0,
-      speedBoostUntil: 0,
-      frozenUntil: 0,
-      shieldUntil: 0
-    });
+    if (!center) return null;
+    this.createPlayerState(profile.id);
 
     const now = performance.now();
     for (let dr = -1; dr <= 1; dr++) {
@@ -462,22 +437,34 @@ class TerritoryArenaGame {
     this.createBall(profile.id, x, y, false, false);
 
     if (this.getAlivePlayers().length >= 2) this.hadMultiplePlayers = true;
+    this.resumeFromSoloOvertime();
 
     const hint = document.getElementById('arenaHint');
     if (hint) hint.classList.add('hidden');
 
     if (!options.silent) {
-      const labels = {
-        likes: 'вошёл по лайкам',
-        gift: 'вошёл с подарком',
-        join: 'на арене'
-      };
-      this.addFeed('join', profile.name, profile.color, labels[options.source] || 'на арене');
       this.sound.join();
-      this.showEventToast(profile, `⚡ ${profile.name} на арене!`, 'join');
+      this.showEventToast(profile, `${profile.name} joined`, 'join');
     }
     this.refreshUI();
     return profile;
+  }
+
+  createPlayerState(id) {
+    const state = { id, cells: 0, alive: true, ballCount: 0, speedBoostUntil: 0, frozenUntil: 0, shieldUntil: 0 };
+    this.roundPlayers.set(id, state);
+    return state;
+  }
+
+  humanCount() {
+    return this.getAlivePlayers().filter((player) => !this.profiles.get(player.id)?.isBot).length;
+  }
+
+  resumeFromSoloOvertime() {
+    if (!this.soloOvertime || this.getAlivePlayers().length < 2) return;
+    this.soloOvertime = false;
+    this.timeLeftSec = Math.max(this.timeLeftSec, Math.min(60, this.roundDurationSec));
+    this.updateTimerDisplay();
   }
 
   handleLike(user, count) {
@@ -507,13 +494,14 @@ class TerritoryArenaGame {
   setViewerCount(count) {
     this.viewerCount = Math.max(0, Number(count) || 0);
     const el = document.getElementById('viewerCount');
-    if (el) el.textContent = this.viewerCount.toLocaleString('ru-RU');
+    if (el) el.textContent = this.viewerCount.toLocaleString('en-US');
   }
 
   findBest3x3Center() {
     const neutralCenters = [];
     const fallbackCenters = [];
 
+    const now = performance.now();
     for (let r = 1; r < this.rows - 1; r++) {
       for (let c = 1; c < this.cols - 1; c++) {
         let neutralCount = 0;
@@ -530,7 +518,7 @@ class TerritoryArenaGame {
 
         for (const [ownerId, lost] of victimCounts.entries()) {
           const rp = this.roundPlayers.get(ownerId);
-          if (rp && rp.cells - lost < MIN_SURVIVE_CELLS) {
+          if (rp && (rp.cells - lost < MIN_SURVIVE_CELLS || rp.shieldUntil > now)) {
             wouldEliminateSomeone = true;
             break;
           }
@@ -549,10 +537,7 @@ class TerritoryArenaGame {
       const topSlice = fallbackCenters.slice(0, Math.min(10, fallbackCenters.length));
       return topSlice[Math.floor(Math.random() * topSlice.length)];
     }
-    return {
-      r: 1 + Math.floor(Math.random() * (this.rows - 2)),
-      c: 1 + Math.floor(Math.random() * (this.cols - 2))
-    };
+    return null;
   }
 
   createBall(ownerId, x, y, isBig = false, isTemporary = false) {
@@ -606,8 +591,8 @@ class TerritoryArenaGame {
   getEffectMeta(effectId) {
     return (this.effects && this.effects.get(effectId)) || {
       id: effectId || 'ball',
-      label: 'Подарок',
-      short: 'эффект',
+      label: 'Gift',
+      short: 'Gift',
       icon: '🎁',
       description: '',
       accent: '#FF6B6B'
@@ -648,45 +633,35 @@ class TerritoryArenaGame {
     if (!profile) return;
 
     profile.donations += Math.max(0, Number(gift.coins) || 0) * count;
-    this.applyEffect(gift.effect || 'ball', profile, count, gift);
+    this.applyEffect(gift.effect || 'ball', profile, count);
     this.addFeed('gift', user.name || profile.name, profile.color, `${gift.name || 'Подарок'} ×${count} · ${meta.short}`);
     this.refreshUI();
   }
 
-  applyEffect(effectId, profile, count = 1, gift = {}) {
+  applyEffect(effectId, profile, count = 1) {
     switch (effectId) {
       case 'ball':
-        this.effectBall(profile, count);
-        break;
+        return this.effectBall(profile, count) > 0;
       case 'speed':
-        this.effectSpeed(profile);
-        break;
+        return this.effectSpeed(profile);
       case 'multiball':
-        this.effectMultiball(profile);
-        break;
+        return this.effectMultiball(profile);
       case 'lightning':
-        this.effectLightning(profile, count);
-        break;
+        return this.effectLightning(profile, count);
       case 'freeze':
-        this.effectFreeze(profile, count);
-        break;
+        return this.effectFreeze(profile, count);
       case 'mega':
-        this.effectMega(profile);
-        break;
+        return this.effectMega(profile);
       case 'rain':
-        this.effectRain(profile, count);
-        break;
+        return this.effectRain(profile, count);
       case 'shield':
-        this.effectShield(profile);
-        break;
+        return this.effectShield(profile);
       case 'bomb':
-        this.effectBomb(profile, count);
-        break;
+        return this.effectBomb(profile, count);
       case 'steal':
-        this.effectSteal(profile, count);
-        break;
+        return this.effectSteal(profile, count) > 0;
       default:
-        this.effectBall(profile, count);
+        return false;
     }
   }
 
@@ -697,44 +672,49 @@ class TerritoryArenaGame {
     for (let i = 0; i < Math.min(5, Math.max(1, count)); i++) {
       if (this.spawnBallOnTerritory(profile.id, false, true)) balls++;
     }
-    if (!balls) return;
+    if (!balls) return 0;
     const center = this.getTerritoryCentroid(profile.id);
-    if (center) this.addFloatingText(center.x, center.y - 10, `+${balls} шар`, profile.color);
-    this.showEventToast(profile, `🔵 ${profile.name} +${balls} шар(а)`, 'bonus');
+    if (center) this.addFloatingText(center.x, center.y - 10, `+${balls}`, profile.color);
+    this.showEventToast(profile, `${profile.name} · +${balls} ${balls === 1 ? 'ball' : 'balls'}`, 'bonus');
     this.sound.gift();
+    return balls;
   }
 
   effectSpeed(profile) {
     const rp = this.roundPlayers.get(profile.id);
-    if (!rp || !rp.alive) return;
+    if (!rp || !rp.alive) return false;
     const now = performance.now();
     rp.speedBoostUntil = Math.max(now, rp.speedBoostUntil) + 12000;
-    this.showEventToast(profile, `⚡ ${profile.name}: скорость ×2 на 12 сек`, 'bonus');
+    this.showEventToast(profile, `⚡ ${profile.name} · Speed ×2`, 'bonus');
     this.sound.pickup();
+    return true;
   }
 
   effectMultiball(profile) {
     const rp = this.roundPlayers.get(profile.id);
-    if (!rp || !rp.alive) return;
-    for (let i = 0; i < 3; i++) {
-      this.spawnBallOnTerritory(profile.id, false, true);
-    }
+    if (!rp || !rp.alive) return false;
+    let added = 0;
+    for (let i = 0; i < 3; i++) if (this.spawnBallOnTerritory(profile.id, false, true)) added++;
+    if (!added) return false;
     const center = this.getTerritoryCentroid(profile.id);
-    if (center) this.addFloatingText(center.x, center.y - 10, '+3 шара!', '#FFB74D');
-    this.showEventToast(profile, `🎈 ${profile.name} выпустил три шара`, 'bonus');
+    if (center) this.addFloatingText(center.x, center.y - 10, `+${added}`, '#FFB74D');
+    this.showEventToast(profile, `🎈 ${profile.name} · +${added}`, 'bonus');
     this.sound.gift();
+    return true;
   }
 
   effectLightning(profile, count = 1) {
     const rp = this.roundPlayers.get(profile.id);
-    if (!rp || !rp.alive) return;
+    if (!rp || !rp.alive) return false;
+    const now = performance.now();
     const candidates = [];
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
-        if (this.grid[r][c] !== profile.id) candidates.push({ r, c });
+        const owner = this.grid[r][c];
+        if (owner !== profile.id && !(this.roundPlayers.get(owner)?.shieldUntil > now)) candidates.push({ r, c });
       }
     }
-    if (!candidates.length) return;
+    if (!candidates.length) return false;
 
     const strikes = [];
     const struck = Math.min(12 + Math.max(0, count - 1) * 6, 30, candidates.length);
@@ -744,7 +724,6 @@ class TerritoryArenaGame {
     }
     strikes.sort((a, b) => a.r - b.r || a.c - b.c);
 
-    const now = performance.now();
     const points = [];
     for (const cell of strikes) {
       this.assignCell(cell.r, cell.c, profile.id, now, true);
@@ -759,13 +738,14 @@ class TerritoryArenaGame {
     const mid = points[Math.floor(points.length / 2)];
     if (mid) this.addFloatingText(mid.x, mid.y, `⚡ +${struck}`, '#7C6BFF');
     this.triggerShake(0.22, 4);
-    this.showEventToast(profile, `🌩️ ${profile.name} забрал ${struck} клеток`, 'bonus');
+    this.showEventToast(profile, `🌩️ ${profile.name} · +${points.length} cells`, 'bonus');
     this.sound.pickup();
     this.checkWinCondition();
+    return true;
   }
 
   effectFreeze(profile, count = 1) {
-    if (!this.isProfileAlive(profile)) return;
+    if (!this.isProfileAlive(profile) || this.getAlivePlayers().length < 2) return false;
     const now = performance.now();
     const seconds = Math.min(10, 5 + Math.max(0, count - 1));
     for (const rp of this.roundPlayers.values()) {
@@ -773,30 +753,32 @@ class TerritoryArenaGame {
         rp.frozenUntil = Math.max(now, rp.frozenUntil) + seconds * 1000;
       }
     }
-    this.showEventToast(profile, `❄️ ${profile.name} заморозил соперников на ${seconds} сек`, 'freeze');
+    this.showEventToast(profile, `❄️ ${profile.name} · Freeze ${seconds}s`, 'freeze');
     this.sound.freeze();
+    return true;
   }
 
   effectMega(profile) {
-    if (!this.isProfileAlive(profile)) return;
-    this.spawnBallOnTerritory(profile.id, true, true);
+    if (!this.isProfileAlive(profile) || !this.spawnBallOnTerritory(profile.id, true, true)) return false;
     const center = this.getTerritoryCentroid(profile.id);
-    if (center) this.addFloatingText(center.x, center.y - 10, '🔥 МЕГА-ШАР', '#FF8A3D');
-    this.showEventToast(profile, `🔥 ${profile.name} запустил мега-шар`, 'bonus');
+    if (center) this.addFloatingText(center.x, center.y - 10, '🔥 MEGA', '#FF8A3D');
+    this.showEventToast(profile, `🔥 ${profile.name} · Mega`, 'bonus');
     this.sound.gift();
+    return true;
   }
 
   effectRain(profile, count = 1) {
-    if (!this.isProfileAlive(profile)) return;
+    if (!this.isProfileAlive(profile)) return false;
+    const now = performance.now();
     const candidates = [];
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
-        if (this.grid[r][c] !== profile.id) candidates.push({ r, c });
+        const owner = this.grid[r][c];
+        if (owner !== profile.id && !(this.roundPlayers.get(owner)?.shieldUntil > now)) candidates.push({ r, c });
       }
     }
-    if (!candidates.length) return;
+    if (!candidates.length) return false;
     const amount = Math.min(20 + Math.max(0, count - 1) * 5, 40, candidates.length);
-    const now = performance.now();
     for (let i = 0; i < amount; i++) {
       const idx = Math.floor(Math.random() * candidates.length);
       const cell = candidates.splice(idx, 1)[0];
@@ -813,24 +795,28 @@ class TerritoryArenaGame {
         });
       }
     }
-    this.showEventToast(profile, `✨ ${profile.name} вызвал звёздный дождь (+${amount})`, 'bonus');
+    this.showEventToast(profile, `✨ ${profile.name} · Starfall`, 'bonus');
     this.sound.pickup();
     this.checkWinCondition();
+    return true;
   }
 
   effectShield(profile) {
     const rp = this.roundPlayers.get(profile.id);
-    if (!rp || !rp.alive) return;
+    if (!rp || !rp.alive) return false;
     const now = performance.now();
     rp.shieldUntil = Math.max(now, rp.shieldUntil || 0) + 15000;
-    this.showEventToast(profile, `🛡️ ${profile.name} под щитом 15 сек`, 'freeze');
+    this.showEventToast(profile, `🛡️ ${profile.name} · Shield 15s`, 'freeze');
     this.sound.pickup();
+    return true;
   }
 
   effectBomb(profile, count = 1) {
     const leader = this.getLeader(profile ? profile.id : null);
-    if (!leader) return;
+    if (!leader) return false;
     const leaderRP = this.roundPlayers.get(leader.id);
+    const now = performance.now();
+    if (leaderRP.shieldUntil > now) return false;
     const blastRadius = Math.min(3, 2 + (count >= 3 ? 1 : 0));
     const leaderCells = [];
     for (let r = 0; r < this.rows; r++) {
@@ -838,10 +824,9 @@ class TerritoryArenaGame {
         if (this.grid[r][c] === leader.id) leaderCells.push({ r, c });
       }
     }
-    if (!leaderCells.length) return;
+    if (!leaderCells.length) return false;
 
     const targetCell = leaderCells[Math.floor(Math.random() * leaderCells.length)];
-    const now = performance.now();
     for (let dr = -blastRadius; dr <= blastRadius; dr++) {
       for (let dc = -blastRadius; dc <= blastRadius; dc++) {
         const rr = targetCell.r + dr;
@@ -855,7 +840,7 @@ class TerritoryArenaGame {
     const px = (targetCell.c + 0.5) * this.cellSize;
     const py = (targetCell.r + 0.5) * this.cellSize;
     this.triggerShake(0.32, 6);
-    this.addFloatingText(px, py, '💣 БУМ!', '#FF5252');
+    this.addFloatingText(px, py, '💣 BOOM!', '#FF5252');
     this.shockwaves.push({
       x: px,
       y: py,
@@ -880,17 +865,18 @@ class TerritoryArenaGame {
       });
     }
     const sizeTxt = `${blastRadius * 2 + 1}×${blastRadius * 2 + 1}`;
-    this.showEventToast(leader, `💣 Бомба ${sizeTxt} накрыла ${leader.name}`, 'elim');
+    this.showEventToast(leader, `💣 ${sizeTxt} blast · ${leader.name}`, 'elim');
     this.sound.bomb();
     this.checkWinCondition();
+    return true;
   }
 
   effectSteal(profile, count = 1) {
-    if (!this.isProfileAlive(profile)) return;
     const leader = this.getLeader(profile.id);
-    if (!leader) return;
+    if (!leader) return 0;
     const leaderRP = this.roundPlayers.get(leader.id);
-    if (!leaderRP || leaderRP.cells <= MIN_SURVIVE_CELLS) return;
+    const now = performance.now();
+    if (!leaderRP?.cells || leaderRP.shieldUntil > now) return 0;
 
     const take = Math.min(24 + Math.max(0, count - 1) * 8, 40);
     const leaderCells = [];
@@ -899,8 +885,9 @@ class TerritoryArenaGame {
         if (this.grid[r][c] === leader.id) leaderCells.push({ r, c });
       }
     }
-    if (!leaderCells.length) return;
-    const now = performance.now();
+    if (!leaderCells.length) return 0;
+    const comeback = !this.isProfileAlive(profile);
+    if (comeback) this.createPlayerState(profile.id);
     let stolen = 0;
     for (let i = 0; i < take && leaderCells.length > 0; i++) {
       const idx = Math.floor(Math.random() * leaderCells.length);
@@ -910,11 +897,16 @@ class TerritoryArenaGame {
       this.assignCell(cell.r, cell.c, profile.id, now, true);
       if (leaderRP.cells < before) stolen++;
     }
-    const center = this.getTerritoryCentroid(leader.id) || this.getTerritoryCentroid(profile.id);
-    if (center) this.addFloatingText(center.x, center.y - 10, `🪄 -${stolen}`, '#F06292');
-    this.showEventToast(profile, `🪄 ${profile.name} украл ${stolen} клеток у ${leader.name}`, 'bonus');
+    if (comeback) {
+      this.spawnBallOnTerritory(profile.id, false, false);
+      this.resumeFromSoloOvertime();
+    }
+    const center = this.getTerritoryCentroid(profile.id);
+    if (center) this.addFloatingText(center.x, center.y - 10, `🪄 +${stolen}`, '#F06292');
+    this.showEventToast(profile, `🪄 ${profile.name} · ${stolen} stolen${comeback ? ' · Back in' : ''}`, 'bonus');
     this.sound.gift();
     this.checkWinCondition();
+    return stolen;
   }
 
   // ----------------------------------------------------------
@@ -1103,7 +1095,6 @@ class TerritoryArenaGame {
 
     if (profile) {
       this.showEventToast(profile, `💀 ${profile.name} ELIMINATED!`, 'elim');
-      this.addChatMessage('elim', profile.name, profile.color, 'dropped to ≤4 cells — OUT 💀');
       this.sound.speak(`${profile.name} is out!`);
     }
 
@@ -1141,7 +1132,7 @@ class TerritoryArenaGame {
       this.currentLeaderId = null;
       this.leaderHoldSec = 0;
       this.crownPos = null;
-      pill.classList.add('hidden');
+      if (pill) pill.classList.add('hidden');
       return;
     }
 
@@ -1153,7 +1144,7 @@ class TerritoryArenaGame {
       this.currentLeaderId = null;
       this.leaderHoldSec = 0;
       this.crownPos = null;
-      pill.classList.add('hidden');
+      if (pill) pill.classList.add('hidden');
       return;
     }
 
@@ -1202,9 +1193,11 @@ class TerritoryArenaGame {
       }
     }
 
-    const remain = Math.max(1, Math.ceil(LEADER_BONUS_HOLD_SEC - this.leaderHoldSec));
-    pill.textContent = `${remain}s`;
-    pill.classList.remove('hidden');
+    if (pill) {
+      const remain = Math.max(1, Math.ceil(LEADER_BONUS_HOLD_SEC - this.leaderHoldSec));
+      pill.textContent = `${remain}s`;
+      pill.classList.remove('hidden');
+    }
   }
 
   showEventToast(profile, text, variant = 'elim') {
@@ -1228,20 +1221,17 @@ class TerritoryArenaGame {
     const alive = this.getAlivePlayers();
     const totalCells = this.cols * this.rows;
 
-    if (alive.length === 1 && (this.hadMultiplePlayers || alive[0].cells >= totalCells)) {
-      this.declareWinner(alive[0].id, 'Последний на арене');
+    if (alive.length === 1 && alive[0].cells === totalCells) {
+      this.declareWinner(alive[0].id, 'Full map!');
     }
   }
 
   finishByTimer() {
     if (this.roundEnded) return;
     const alive = this.getAlivePlayers();
-    if (alive.length === 0) {
-      this.startModePoll();
-      return;
-    }
+    if (alive.length < 2) return;
     alive.sort((a, b) => b.cells - a.cells);
-    this.declareWinner(alive[0].id, 'Больше всех клеток');
+    this.declareWinner(alive[0].id, 'Most territory');
   }
 
   declareWinner(winnerId, reasonText) {
@@ -1299,11 +1289,11 @@ class TerritoryArenaGame {
     winnerAvatar.src = profile.avatarUrl;
     document.getElementById('winnerAvatar').replaceChildren(winnerAvatar);
     document.getElementById('winnerName').textContent = profile.name;
-    document.getElementById('winnerWins').textContent = `Победы: ${profile.wins}`;
+    document.getElementById('winnerWins').textContent = `Wins: ${profile.wins}`;
 
     const streakEl = document.getElementById('winnerStreak');
     if (profile.streak >= 2) {
-      streakEl.textContent = `🔥 Серия: ×${profile.streak}`;
+      streakEl.textContent = `🔥 Streak ×${profile.streak}`;
       streakEl.classList.remove('hidden');
     } else {
       streakEl.classList.add('hidden');
@@ -1311,16 +1301,17 @@ class TerritoryArenaGame {
     overlay.classList.remove('hidden');
 
     let sec = this.settings.autoNextRoundSec;
-    document.getElementById('winnerCountdown').textContent = `Следующий раунд через ${sec} с`;
+    document.getElementById('winnerCountdown').textContent = `Next round in ${sec}s`;
     clearInterval(this.countdownTimer);
     this.countdownTimer = setInterval(() => {
+      if (this.paused) return;
       sec--;
       if (sec <= 0) {
         clearInterval(this.countdownTimer);
         overlay.classList.add('hidden');
         this.startNewRound();
       } else {
-        document.getElementById('winnerCountdown').textContent = `Следующий раунд через ${sec} с`;
+        document.getElementById('winnerCountdown').textContent = `Next round in ${sec}s`;
       }
     }, 1000);
 
@@ -1585,17 +1576,17 @@ class TerritoryArenaGame {
     }
   }
 
-  updatePhysics(dt, now) {
+  updatePhysics(dt, now, elapsed = dt) {
     this.updateEffects(dt);
     if (this.paused || this.roundEnded) return;
 
     const aliveCount = this.getAlivePlayers().length;
     if (aliveCount > 0) {
-      this.timeLeftSec = Math.max(0, this.timeLeftSec - dt);
+      this.timeLeftSec = Math.max(0, this.timeLeftSec - elapsed);
       this.updateTimerDisplay();
-      if (this.timeLeftSec <= 0) {
-        this.finishByTimer();
-        return;
+      if (this.timeLeftSec <= 0 && !this.soloOvertime) {
+        if (aliveCount > 1) { this.finishByTimer(); return; }
+        this.soloOvertime = true;
       }
 
       this.updateLeaderHoldBonus(dt);
@@ -1648,7 +1639,8 @@ class TerritoryArenaGame {
       const isBoosted = now < ownerState.speedBoostUntil;
       const boostFactor = isBoosted ? 2.1 : 1.0;
       const bigFactor = b.isBig ? 0.88 : 1.0;
-      const targetSpeed = this.getBaseSpeed() * this.speedMultiplier * boostFactor * bigFactor;
+      const botFactor = this.profiles.get(b.ownerId)?.isBot ? 0.78 : 1;
+      const targetSpeed = this.getBaseSpeed() * this.speedMultiplier * boostFactor * bigFactor * botFactor;
 
       const curSpd = Math.hypot(b.vx, b.vy) || 1;
       b.vx = (b.vx / curSpd) * targetSpeed;
@@ -1772,28 +1764,32 @@ class TerritoryArenaGame {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    ctx.fillStyle = '#e8dbb9';
+    if (!this._fieldGradient || this._fieldW !== w || this._fieldH !== h) {
+      const gradient = ctx.createRadialGradient(w * 0.5, h * 0.34, 0, w * 0.5, h * 0.34, Math.max(w, h) * 0.82);
+      gradient.addColorStop(0, '#fffdf7');
+      gradient.addColorStop(0.58, '#fbf7ec');
+      gradient.addColorStop(1, '#f1e9d8');
+      this._fieldGradient = gradient;
+      this._fieldW = w;
+      this._fieldH = h;
+    }
+    ctx.fillStyle = this._fieldGradient;
     ctx.fillRect(0, 0, w, h);
 
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
         const ownerId = this.grid[r][c];
+        if (ownerId === null) continue;
         const x = c * cs;
         const y = r * cs;
+        const profile = this.profiles.get(ownerId);
+        ctx.fillStyle = profile ? profile.color : '#888';
+        ctx.fillRect(x, y, cs, cs);
 
-        if (ownerId !== null) {
-          const profile = this.profiles.get(ownerId);
-          ctx.fillStyle = profile ? profile.color : '#888';
-          ctx.fillRect(x + 0.4, y + 0.4, cs - 0.8, cs - 0.8);
-
-          const flashAge = now - this.flashGrid[r][c];
-          if (flashAge < 160) {
-            ctx.fillStyle = `rgba(255, 255, 255, ${(1 - flashAge / 160) * 0.5})`;
-            ctx.fillRect(x + 0.4, y + 0.4, cs - 0.8, cs - 0.8);
-          }
-        } else {
-          ctx.fillStyle = (r + c) % 2 === 0 ? '#fffbef' : '#fcf2d8';
-          ctx.fillRect(x + 0.4, y + 0.4, cs - 0.8, cs - 0.8);
+        const flashAge = now - this.flashGrid[r][c];
+        if (flashAge < 160) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${(1 - flashAge / 160) * 0.5})`;
+          ctx.fillRect(x, y, cs, cs);
         }
       }
     }
@@ -1808,16 +1804,16 @@ class TerritoryArenaGame {
       ctx.save();
       ctx.beginPath();
       ctx.arc(px, py, r, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(15, 19, 32, 0.9)';
+      ctx.fillStyle = 'rgba(255, 253, 248, 0.96)';
       ctx.fill();
-      ctx.lineWidth = 2;
+      ctx.lineWidth = Math.max(2, cs * 0.08);
       ctx.strokeStyle = pk.color;
       ctx.stroke();
 
-      ctx.font = `bold ${Math.max(9, Math.round(r * 1.15))}px sans-serif`;
+      ctx.font = `900 ${Math.max(10, Math.round(r * 1.15))}px Nunito, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#fff';
+      ctx.fillStyle = '#241b36';
       ctx.fillText(pk.icon, px, py + 0.5);
       ctx.restore();
     }
@@ -2014,34 +2010,19 @@ class TerritoryArenaGame {
   // ----------------------------------------------------------
   // TERRITORY BAR, TIMER, LEADERBOARD & UI
   // ----------------------------------------------------------
-  renderTerritoryBar() {
-    const bar = document.getElementById('territoryBar');
-    const totalCells = this.cols * this.rows;
-    const alive = this.getAlivePlayers().sort((a, b) => b.cells - a.cells);
-    const capturedTotal = alive.reduce((s, rp) => s + rp.cells, 0);
-    const capturedPct = Math.round((capturedTotal / totalCells) * 100);
-    document.getElementById('territoryTopPct').textContent = `Занято ${capturedPct}%`;
-
-    bar.innerHTML = '';
-    const top = alive.slice(0, 6);
-    for (const rp of top) {
-      const p = this.profiles.get(rp.id);
-      if (!p || rp.cells <= 0) continue;
-      const pct = (rp.cells / totalCells) * 100;
-      const seg = document.createElement('div');
-      seg.className = 'territory-seg';
-      seg.style.width = `${pct}%`;
-      seg.style.background = p.color;
-      if (pct >= 8) seg.textContent = `${Math.round(pct)}%`;
-      bar.appendChild(seg);
-    }
-  }
+  renderTerritoryBar() {}
 
   updateTimerDisplay() {
+    const el = document.getElementById('roundTimer');
+    if (!el) return;
+    if (this.soloOvertime && this.timeLeftSec <= 0) {
+      if (el.textContent !== 'OT') el.textContent = 'OT';
+      el.classList.add('urgent');
+      return;
+    }
     const total = Math.ceil(this.timeLeftSec);
     const mins = Math.floor(total / 60);
     const secs = total % 60;
-    const el = document.getElementById('roundTimer');
     const text = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     if (el.textContent !== text) el.textContent = text;
     el.classList.toggle('urgent', total <= 30 && total > 0 && this.getAlivePlayers().length > 0);

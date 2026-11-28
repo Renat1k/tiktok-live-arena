@@ -32,6 +32,7 @@ const recentGifts = new Map();
 let lastGameState = null;
 let demoSequence = 0;
 let lastTikFinityState = 'offline';
+let lastTikFinityErrorLogAt = 0;
 let messageId = 0;
 
 const stats = {
@@ -162,8 +163,10 @@ function broadcastStatus() {
     lastTikFinityState = status.state;
     if (status.state === 'connected') {
       pushLog('ok', 'TikFinity подключён — события эфира идут в игру.');
-    } else if (status.state === 'error') {
+      lastTikFinityErrorLogAt = 0;
+    } else if (status.state === 'error' && Date.now() - lastTikFinityErrorLogAt > 30000) {
       pushLog('error', status.lastError || 'Ошибка подключения к TikFinity.');
+      lastTikFinityErrorLogAt = Date.now();
     }
   }
 }

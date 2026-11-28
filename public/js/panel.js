@@ -6,9 +6,9 @@ const overlayUrl = new URL('/overlay', location.origin).href;
 const time = new Intl.DateTimeFormat('ru-RU', { timeStyle: 'medium' });
 const number = new Intl.NumberFormat('ru-RU');
 const presets = [
-  { id: 'classic', label: 'Классика', description: '5 минут · обычная скорость', settings: { roundSeconds: 300, speed: 1 } },
-  { id: 'sprint', label: 'Спринт', description: '2 минуты · скорость ×1,25', settings: { roundSeconds: 120, speed: 1.25 } },
-  { id: 'turbo', label: 'Турбо', description: '3 минуты · скорость ×2', settings: { roundSeconds: 180, speed: 2 } }
+  { id: 'classic', label: 'Классика', labelEn: 'Classic', description: '5 минут · обычная скорость', settings: { roundSeconds: 300, speed: 1 } },
+  { id: 'sprint', label: 'Спринт', labelEn: 'Sprint', description: '2 минуты · скорость ×1,25', settings: { roundSeconds: 120, speed: 1.25 } },
+  { id: 'turbo', label: 'Турбо', labelEn: 'Turbo', description: '3 минуты · скорость ×2', settings: { roundSeconds: 180, speed: 2 } }
 ];
 
 const settingsForm = $('settings-form');
@@ -159,8 +159,14 @@ function renderRound() {
   const active = roundAvailable();
   clearTimeout(roundTimer);
   if (active) roundTimer = setTimeout(renderRound, Math.max(1, game.ts + 15000 - Date.now()));
-  const status = !active ? 'Откройте экран игры, чтобы управлять раундом.' :
-    (roundPaused() ? 'На паузе' : (game.roundEnded || game.phase === 'ended' ? 'Раунд завершён' : 'Оверлей на связи'));
+  let status;
+  if (!active) status = 'Откройте экран игры, чтобы управлять раундом.';
+  else if (game.phase === 'countdown') {
+    status = 'До старта';
+    if (Number.isFinite(game.queueLength)) status += ` · В очереди: ${number.format(game.queueLength)}`;
+    if (roundPaused()) status += ' · На паузе';
+  } else if (roundPaused()) status = 'На паузе';
+  else status = game.roundEnded || game.phase === 'ended' ? 'Раунд завершён' : 'Оверлей на связи';
   if ($('round-status').textContent !== status) $('round-status').textContent = status;
   if (!active) {
     $('round-number').textContent = '—';
