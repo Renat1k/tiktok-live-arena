@@ -20,15 +20,14 @@ const PLAYER_PALETTE = [
   '#06d6a0', '#c77dff', '#ffbe0b', '#4cc9f0', '#f72585', '#72efdd'
 ];
 
-const GAME_MODES = {
-  arcade: { id: 'arcade', label: 'Аркада', desc: 'Каждый сам за себя' }
-};
 
 // Constants
 const MIN_SURVIVE_CELLS = 1;
 const EXTRA_BALL_TTL_MS = 20000;      // Extra normal ball (1-coin gift) lives 20s
 const LIKE_BALL_TTL_MS = 10000;       // Extra ball from 200 likes lives 10s
 const BIG_BALL_TTL_MS = 60000;        // Big ball lives 60s
+const BALLS_PER_PLAYER = 51;
+const ARENA_BALL_LIMIT = 500;
 const LEADER_BONUS_HOLD_SEC = 10;     // Hold #1 (>=40% map) for 10s -> +1 bonus ball
 const LEADER_MIN_TERRITORY_PCT = 0.4; // Must own at least 40% of arena to become Leader
 const PICKUP_SPAWN_INTERVAL_MS = 18000;
@@ -160,7 +159,6 @@ class TerritoryArenaGame {
     this.pendingGrid = null;
 
     // Game mode
-    this.currentMode = 'arcade';
 
     // Persistent viewer profiles
     this.profiles = new Map();
@@ -199,9 +197,7 @@ class TerritoryArenaGame {
     this.leaderHoldSec = 0;
     this.crownPos = null;
 
-    // Manual TikTok poll banner and winner countdown
     this.countdownTimer = null;
-    this.pollState = null;
 
     // Gift alert queue and showcase state
     this.giftAlertQueue = [];
@@ -366,12 +362,7 @@ class TerritoryArenaGame {
       }
     }
 
-    let displayName = String(name || '').trim().slice(0, 18) || this.pickRandomName();
-    const duplicate = [...this.profiles.values()].some(
-      (profile) => profile.name.toLowerCase() === displayName.toLowerCase() &&
-        profile.externalId !== externalId
-    );
-    if (duplicate) displayName = `${displayName.slice(0, 13)} ${this.nextPlayerId}`;
+    const displayName = String(name || '').trim() || this.pickRandomName();
 
     const id = this.nextPlayerId++;
     const chosenColor = color || PLAYER_PALETTE[this.colorIndex % PLAYER_PALETTE.length];
@@ -409,7 +400,7 @@ class TerritoryArenaGame {
     const externalId = String(user.userId || user.externalId || user.id || '').trim() ||
       (name ? `name:${name.toLowerCase()}` : '');
 
-    if ((!name && !externalId) || this.roundEnded) return null;
+    if ((!name && !externalId) || this.roundEnded || this.balls.length >= ARENA_BALL_LIMIT) return null;
 
     const profile = this.getOrCreateProfile({
       name,
@@ -475,7 +466,7 @@ class TerritoryArenaGame {
     const key = user.id;
     const next = (this.likeCredits.get(key) || 0) + amount;
     this.likeCredits.set(key, next);
-    this.likeNames.set(key, user.name || user.username || 'Зритель');
+    this.likeNames.set(key, user.name || user.username || 'Viewer');
     this.updateLikeLadder();
 
     if (!this.settings.joinViaLikes || this.settings.likesToJoin <= 0) return;
@@ -543,7 +534,8 @@ class TerritoryArenaGame {
 
   createBall(ownerId, x, y, isBig = false, isTemporary = false, ttlMs = null) {
     const rp = this.roundPlayers.get(ownerId);
-    if (isTemporary && (!rp || rp.ballCount >= 8 || this.balls.length >= 100)) return false;
+    const limit = isTemporary ? this.temporaryBallLimit() : ARENA_BALL_LIMIT;
+    if (!rp || this.balls.length >= limit || (isTemporary && rp.ballCount >= BALLS_PER_PLAYER)) return false;
     const angle = Math.random() * Math.PI * 2;
     const speed = this.getBaseSpeed();
     const now = performance.now();
@@ -564,6 +556,10 @@ class TerritoryArenaGame {
     this.balls.push(ball);
     if (rp) rp.ballCount++;
     return true;
+  }
+
+  temporaryBallLimit() {
+    return ARENA_BALL_LIMIT - Math.max(0, this.settings.maxPlayers - this.humanCount());
   }
 
   spawnBallOnTerritory(ownerId, isBig = false, isTemporary = true, ttlMs = null) {
@@ -624,7 +620,7 @@ class TerritoryArenaGame {
     let profile = this.getProfileByExternalId(user.id);
     if (!this.isProfileAlive(profile)) {
       if (!this.settings.giftAutoJoin) {
-        this.showEventToast(null, `🎁 Подарок от ${user.name || 'зрителя'} — но он не на арене`, 'bonus');
+        this.showEventToast(null, `Gift from ${user.name || 'Viewer'} · Not in the arena`, 'bonus');
         return;
       }
       profile = this.addViewer(user, { source: 'gift' });
@@ -635,7 +631,7 @@ class TerritoryArenaGame {
 
     profile.donations += Math.max(0, Number(gift.coins) || 0) * count;
     this.applyEffect(gift.effect || 'ball', profile, count);
-    this.addFeed('gift', user.name || profile.name, profile.color, `${gift.name || 'Подарок'} ×${count} · ${meta.short}`);
+    this.addFeed('gift', user.name || profile.name, profile.color, `${gift.name || 'Gift'} ×${count} · ${meta.short}`);
     this.refreshUI();
   }
 
@@ -661,31 +657,24 @@ class TerritoryArenaGame {
         return this.effectBomb(profile, count);
       case 'steal':
         return this.effectSteal(profile, count) > 0;
-      case 'win':
-        return this.effectWin(profile);
       default:
         return false;
     }
   }
 
-  effectWin(profile) {
+  effectBall(profile, count = 1, ttlMs = null, quiet = false) {
     const rp = this.roundPlayers.get(profile.id);
-    if (!rp || !rp.alive || this.roundEnded) return false;
-    this.declareWinner(profile.id, '👑 INSTANT WIN!');
-    return true;
-  }
-
-  effectBall(profile, count = 1, ttlMs = null) {
-    const rp = this.roundPlayers.get(profile.id);
-    if (!rp || !rp.alive) return;
+    if (!rp || !rp.alive) return 0;
+    const capacity = Math.min(BALLS_PER_PLAYER - rp.ballCount, this.temporaryBallLimit() - this.balls.length);
     let balls = 0;
-    for (let i = 0; i < Math.min(5, Math.max(1, count)); i++) {
-      if (this.spawnBallOnTerritory(profile.id, false, true, ttlMs)) balls++;
+    for (let i = 0; i < Math.min(capacity, Math.floor(count)); i++) {
+      if (!this.spawnBallOnTerritory(profile.id, false, true, ttlMs)) break;
+      balls++;
     }
     if (!balls) return 0;
     const center = this.getTerritoryCentroid(profile.id);
     if (center) this.addFloatingText(center.x, center.y - 10, `+${balls}`, profile.color);
-    this.showEventToast(profile, `${profile.name} · +${balls} ${balls === 1 ? 'ball' : 'balls'}`, 'bonus');
+    if (!quiet) this.showEventToast(profile, `${profile.name} · +${balls} ${balls === 1 ? 'ball' : 'balls'}`, 'bonus');
     this.sound.gift();
     return balls;
   }
@@ -694,6 +683,7 @@ class TerritoryArenaGame {
     const rp = this.roundPlayers.get(profile.id);
     if (!rp || !rp.alive) return false;
     const now = performance.now();
+    if (rp.speedBoostUntil - now > 48000) return false;
     rp.speedBoostUntil = Math.max(now, rp.speedBoostUntil) + 12000;
     this.showEventToast(profile, `⚡ ${profile.name} · Speed ×2`, 'bonus');
     this.sound.pickup();
@@ -754,15 +744,13 @@ class TerritoryArenaGame {
     return true;
   }
 
-  effectFreeze(profile, count = 1) {
-    if (!this.isProfileAlive(profile) || this.getAlivePlayers().length < 2) return false;
+  effectFreeze(profile) {
+    if (!this.isProfileAlive(profile)) return false;
     const now = performance.now();
-    const seconds = Math.min(10, 5 + Math.max(0, count - 1));
-    for (const rp of this.roundPlayers.values()) {
-      if (rp.alive && rp.id !== profile.id) {
-        rp.frozenUntil = Math.max(now, rp.frozenUntil) + seconds * 1000;
-      }
-    }
+    const opponents = this.getAlivePlayers().filter((rp) => rp.id !== profile.id);
+    if (!opponents.length || opponents.some((rp) => rp.frozenUntil - now > 25000)) return false;
+    const seconds = 5;
+    for (const rp of opponents) rp.frozenUntil = Math.max(now, rp.frozenUntil) + seconds * 1000;
     this.showEventToast(profile, `❄️ ${profile.name} · Freeze ${seconds}s`, 'freeze');
     this.sound.freeze();
     return true;
@@ -815,6 +803,7 @@ class TerritoryArenaGame {
     const rp = this.roundPlayers.get(profile.id);
     if (!rp || !rp.alive) return false;
     const now = performance.now();
+    if (rp.shieldUntil - now > 45000) return false;
     rp.shieldUntil = Math.max(now, rp.shieldUntil || 0) + 15000;
     this.showEventToast(profile, `🛡️ ${profile.name} · Shield 15s`, 'freeze');
     this.sound.pickup();
@@ -841,7 +830,8 @@ class TerritoryArenaGame {
       for (let dc = -blastRadius; dc <= blastRadius; dc++) {
         const rr = targetCell.r + dr;
         const cc = targetCell.c + dc;
-        if (rr >= 0 && rr < this.rows && cc >= 0 && cc < this.cols && this.grid[rr][cc] !== null) {
+        if (rr >= 0 && rr < this.rows && cc >= 0 && cc < this.cols && this.grid[rr][cc] !== null &&
+            !(this.roundPlayers.get(this.grid[rr][cc])?.shieldUntil > now)) {
           this.assignCell(rr, cc, null, now, false);
         }
       }
@@ -943,11 +933,11 @@ class TerritoryArenaGame {
     this.sound.pickup();
     if (pickup.type === 'speed') {
       rp.speedBoostUntil = Math.max(now, rp.speedBoostUntil) + 8000;
-      this.addFeed('join', profile.name, profile.color, 'подобрал ⚡ ускорение');
+      this.addFeed('join', profile.name, profile.color, 'picked up a speed boost');
     } else if (pickup.type === 'balls') {
       this.spawnBallOnTerritory(ball.ownerId, false, true);
       this.spawnBallOnTerritory(ball.ownerId, false, true);
-      this.addFeed('join', profile.name, profile.color, 'подобрал +2 шара');
+      this.addFeed('join', profile.name, profile.color, 'picked up two balls');
     } else if (pickup.type === 'bomb') {
       this.effectBomb(profile, 1);
     }
@@ -1224,7 +1214,7 @@ class TerritoryArenaGame {
   }
 
   // ----------------------------------------------------------
-  // WIN CONDITION, STREAK & POST-ROUND MODE POLL
+  // WIN CONDITION & STREAK
   // ----------------------------------------------------------
   checkWinCondition() {
     if (this.roundEnded) return;
@@ -1239,15 +1229,15 @@ class TerritoryArenaGame {
   finishByTimer() {
     if (this.roundEnded) return;
     const alive = this.getAlivePlayers();
-    if (alive.length < 2) return;
-    alive.sort((a, b) => b.cells - a.cells);
+    if (!alive.length) return;
+    alive.sort((a, b) => b.cells - a.cells || a.id - b.id);
     this.declareWinner(alive[0].id, 'Most territory');
   }
 
   declareWinner(winnerId, reasonText) {
-    this.roundEnded = true;
     const profile = this.profiles.get(winnerId);
-    if (!profile) return;
+    if (!profile || this.roundEnded) return;
+    this.roundEnded = true;
 
     profile.wins++;
     // Update win streaks
@@ -1288,9 +1278,14 @@ class TerritoryArenaGame {
       'win',
       profile.name,
       profile.color,
-      `🏆 WON Round #${this.roundNumber}! Total: ${profile.wins} ${winWord}${profile.streak >= 2 ? ` (🔥 x${profile.streak})` : ''}`
+      `🏆 Round winner! Total: ${profile.wins} ${winWord}${profile.streak >= 2 ? ` (🔥 x${profile.streak})` : ''}`
     );
 
+    this.presentWinner(profile, reasonText);
+    this.refreshUI();
+  }
+
+  renderWinner(profile, reasonText) {
     const overlay = document.getElementById('winnerOverlay');
     document.getElementById('winnerReason').textContent = reasonText;
     const winnerAvatar = document.createElement('img');
@@ -1309,7 +1304,10 @@ class TerritoryArenaGame {
       streakEl.classList.add('hidden');
     }
     overlay.classList.remove('hidden');
+  }
 
+  presentWinner(profile, reasonText) {
+    this.renderWinner(profile, reasonText);
     let sec = this.settings.autoNextRoundSec;
     document.getElementById('winnerCountdown').textContent = `Next round in ${sec}s`;
     clearInterval(this.countdownTimer);
@@ -1318,84 +1316,17 @@ class TerritoryArenaGame {
       sec--;
       if (sec <= 0) {
         clearInterval(this.countdownTimer);
-        overlay.classList.add('hidden');
+        document.getElementById('winnerOverlay').classList.add('hidden');
         this.startNewRound();
       } else {
         document.getElementById('winnerCountdown').textContent = `Next round in ${sec}s`;
       }
     }, 1000);
 
-    this.refreshUI();
-  }
-
-  startModePoll() {
-    clearInterval(this.countdownTimer);
-    document.getElementById('winnerOverlay').classList.add('hidden');
-    this.roundEnded = true;
-
-    // Pick 3 modes for the poll
-    const allKeys = Object.keys(GAME_MODES);
-    const shuffled = allKeys.sort(() => Math.random() - 0.5).slice(0, 3);
-    this.pollState = {
-      options: shuffled.map((k, idx) => ({ num: idx + 1, mode: GAME_MODES[k], votes: 0 })),
-      timeLeft: 10
-    };
-
-    const pollOverlay = document.getElementById('pollOverlay');
-    pollOverlay.classList.remove('hidden');
-    this.renderPollUI();
-    this.sound.speak('Vote for the next mode!', true);
-
-    this.countdownTimer = setInterval(() => {
-      if (!this.pollState) return;
-      this.pollState.timeLeft--;
-      if (this.pollState.timeLeft <= 0) {
-        clearInterval(this.countdownTimer);
-        const sorted = [...this.pollState.options].sort((a, b) => b.votes - a.votes);
-        const chosen = sorted[0].mode.id;
-        this.currentMode = chosen;
-        this.pollState = null;
-        pollOverlay.classList.add('hidden');
-        this.updateModeBadge();
-        this.startNewRound();
-      } else {
-        document.getElementById('pollTimerText').textContent =
-          `Click an option or type 1, 2, 3 (${this.pollState.timeLeft}s)`;
-      }
-    }, 1000);
-  }
-
-  renderPollUI() {
-    if (!this.pollState) return;
-    document.getElementById('pollTimerText').textContent =
-      `Click an option or type 1, 2, 3 (${this.pollState.timeLeft}s)`;
-    const totalVotes = this.pollState.options.reduce((s, o) => s + o.votes, 0);
-    const container = document.getElementById('pollOptions');
-    container.innerHTML = '';
-
-    for (const opt of this.pollState.options) {
-      const pct = totalVotes > 0 ? Math.round((opt.votes / totalVotes) * 100) : 0;
-      const btn = document.createElement('button');
-      btn.className = 'poll-option-btn';
-      btn.innerHTML = `
-        <div class="poll-option-fill" style="width:${pct}%"></div>
-        <div class="poll-option-content">
-          <span>${opt.num}. ${opt.mode.label}</span>
-          <span class="poll-votes-badge">${opt.votes} (${pct}%)</span>
-        </div>
-      `;
-      btn.addEventListener('click', () => {
-        opt.votes++;
-        this.sound.pickup();
-        this.renderPollUI();
-      });
-      container.appendChild(btn);
-    }
   }
 
   startNewRound() {
     clearInterval(this.countdownTimer);
-    this.pollState = null;
     this.roundNumber++;
     this.roundEnded = false;
     this.hadMultiplePlayers = false;
@@ -1414,18 +1345,16 @@ class TerritoryArenaGame {
     this.initGrid();
 
     document.getElementById('winnerOverlay').classList.add('hidden');
-    document.getElementById('pollOverlay').classList.add('hidden');
     document.getElementById('arenaHint').classList.remove('hidden');
     document.getElementById('leaderHoldPill').classList.add('hidden');
     document.getElementById('roundNumber').textContent = this.roundNumber;
     this.updateTimerDisplay();
-    this.updateModeBadge();
     this.spawnWarmupBots();
     this.addChatMessage(
       'system',
       'SYS',
       '#25f4ee',
-      `Round #${this.roundNumber} (${GAME_MODES[this.currentMode].label})! 3 bots are live.`
+      'Bot warm-up started.'
     );
     this.refreshUI();
   }
@@ -1480,60 +1409,61 @@ class TerritoryArenaGame {
   }
 
   resolveBallToBallCollisions(now) {
+    const size = this.getBallRadius(true) * 3;
+    const stride = Math.ceil(this.cols * this.cellSize / size) + 4;
+    const buckets = new Map();
+    const active = [];
+    const keys = [];
     for (let i = 0; i < this.balls.length; i++) {
+      const ball = this.balls[i];
+      const player = this.roundPlayers.get(ball.ownerId);
+      if (!player?.alive) continue;
+      const key = Math.floor(ball.x / size) + Math.floor(ball.y / size) * stride;
+      active[i] = player;
+      keys[i] = key;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(i);
+    }
+    for (let i = 0; i < this.balls.length; i++) {
+      const rpA = active[i];
+      if (!rpA) continue;
       const a = this.balls[i];
-      const rpA = this.roundPlayers.get(a.ownerId);
-      if (!rpA || !rpA.alive) continue;
-
-      for (let j = i + 1; j < this.balls.length; j++) {
-        const b = this.balls[j];
-        const rpB = this.roundPlayers.get(b.ownerId);
-        if (!rpB || !rpB.alive) continue;
-
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const distSq = dx * dx + dy * dy;
-        const minDist = (a.radius + b.radius) * 0.92;
-
-        if (distSq > 0.0001 && distSq < minDist * minDist) {
-          const dist = Math.sqrt(distSq);
-          const nx = dx / dist;
-          const ny = dy / dist;
-
-          // Separate gently (only within own territory bounds to avoid pushing into enemy cells)
-          const overlap = (minDist - dist) * 0.5;
-          const aFrozen = now < rpA.frozenUntil;
-          const bFrozen = now < rpB.frozenUntil;
-
-          if (!aFrozen) {
-            a.x -= nx * overlap;
-            a.y -= ny * overlap;
-          }
-          if (!bFrozen) {
-            b.x += nx * overlap;
-            b.y += ny * overlap;
-          }
-
-          // Elastic velocity exchange along collision normal
-          const rvx = b.vx - a.vx;
-          const rvy = b.vy - a.vy;
-          const velAlongNormal = rvx * nx + rvy * ny;
-
-          if (velAlongNormal < 0) {
-            const impulse = -velAlongNormal;
-            if (!aFrozen) {
-              a.vx -= impulse * nx;
-              a.vy -= impulse * ny;
-            }
-            if (!bFrozen) {
-              b.vx += impulse * nx;
-              b.vy += impulse * ny;
-            }
-            this.sound.ballBounce();
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const candidates = buckets.get(keys[i] + dy * stride + dx);
+          if (!candidates) continue;
+          for (const j of candidates) {
+            if (j > i) this.resolveBallPair(a, this.balls[j], rpA, active[j], now);
           }
         }
       }
     }
+  }
+
+  resolveBallPair(a, b, rpA, rpB, now) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const distSq = dx * dx + dy * dy;
+    const minDist = (a.radius + b.radius) * 0.92;
+    if (distSq <= 0.0001 || distSq >= minDist * minDist) return;
+    const dist = Math.sqrt(distSq);
+    const nx = dx / dist;
+    const ny = dy / dist;
+    const overlap = (minDist - dist) * 0.5;
+    const aFrozen = now < rpA.frozenUntil;
+    const bFrozen = now < rpB.frozenUntil;
+    const impulse = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+    if (!aFrozen) {
+      a.x -= nx * overlap;
+      a.y -= ny * overlap;
+      if (impulse > 0) { a.vx -= impulse * nx; a.vy -= impulse * ny; }
+    }
+    if (!bFrozen) {
+      b.x += nx * overlap;
+      b.y += ny * overlap;
+      if (impulse > 0) { b.vx += impulse * nx; b.vy += impulse * ny; }
+    }
+    if (impulse > 0) this.sound.ballBounce();
   }
 
   addFloatingText(x, y, text, color = '#ffffff') {
@@ -1594,10 +1524,7 @@ class TerritoryArenaGame {
     if (aliveCount > 0) {
       this.timeLeftSec = Math.max(0, this.timeLeftSec - elapsed);
       this.updateTimerDisplay();
-      if (this.timeLeftSec <= 0 && !this.soloOvertime) {
-        if (aliveCount > 1) { this.finishByTimer(); return; }
-        this.soloOvertime = true;
-      }
+      if (this.timeLeftSec <= 0) { this.finishByTimer(); return; }
 
       this.updateLeaderHoldBonus(dt);
 
@@ -1894,6 +1821,7 @@ class TerritoryArenaGame {
     ctx.globalAlpha = 1;
 
     // Draw balls with avatars, streak aura, freeze overlay, and expiry blink
+    const crowded = this.balls.length > 120;
     for (const b of this.balls) {
       const profile = this.profiles.get(b.ownerId);
       const rp = this.roundPlayers.get(b.ownerId);
@@ -1906,6 +1834,15 @@ class TerritoryArenaGame {
       let alpha = 1;
       if (b.expiresAt !== null && b.expiresAt - now < 4000) {
         alpha = 0.55 + Math.sin(now * 0.025) * 0.35;
+      }
+      if (crowded && b.expiresAt !== null && !b.isBig) {
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = isFrozen ? '#38bdf8' : profile?.color || '#fff';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, Math.max(5, b.radius), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        continue;
       }
 
       if (b.trail.length > 1 && !isFrozen) {
@@ -2254,15 +2191,6 @@ class TerritoryArenaGame {
   // UI EVENTS
   // ----------------------------------------------------------
   bindUI() {
-    document.getElementById('modeSelect').addEventListener('change', (e) => {
-      this.currentMode = e.target.value;
-      this.startNewRound();
-    });
-
-    document.getElementById('btnStartPollNow').addEventListener('click', () => {
-      this.startModePoll();
-    });
-
     document.getElementById('btnAddPlayer').addEventListener('click', () => this.addViewer());
     document.getElementById('btnAddFive').addEventListener('click', () => {
       for (let i = 0; i < 5; i++) this.addViewer();

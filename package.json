@@ -4,7 +4,7 @@
   "private": true,
   "description": "Local interactive game overlay for TikTok LIVE",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
     "start": "node server/server.js",

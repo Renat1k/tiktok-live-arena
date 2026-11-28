@@ -3,20 +3,15 @@
 const $ = (id) => document.getElementById(id);
 const socketUrl = 'ws://localhost:21213/';
 const overlayUrl = new URL('/overlay', location.origin).href;
-const time = new Intl.DateTimeFormat('ru-RU', { timeStyle: 'medium' });
-const number = new Intl.NumberFormat('ru-RU');
-const presets = [
-  { id: 'classic', label: 'Классика', labelEn: 'Classic', description: '5 минут · обычная скорость', settings: { roundSeconds: 300, speed: 1 } },
-  { id: 'sprint', label: 'Спринт', labelEn: 'Sprint', description: '2 минуты · скорость ×1,25', settings: { roundSeconds: 120, speed: 1.25 } },
-  { id: 'turbo', label: 'Турбо', labelEn: 'Turbo', description: '3 минуты · скорость ×2', settings: { roundSeconds: 180, speed: 2 } }
-];
+const time = new Intl.DateTimeFormat('en-US', { timeStyle: 'medium' });
+const number = new Intl.NumberFormat('en-US');
+const OVERLAY_PROTOCOL = 2;
 
 const settingsForm = $('settings-form');
 const settingsInputs = [...settingsForm.querySelectorAll('input[name]')];
 const giftForm = $('gift-form');
 const giftFields = giftForm.elements;
 const dialog = $('gift-dialog');
-const presetSelect = $('poll-preset');
 const giftSelect = $('demo-gift');
 const commandButtons = [...document.querySelectorAll('[data-command]')];
 const logFilters = [...document.querySelectorAll('[data-filter]')];
@@ -29,8 +24,10 @@ let statusVersion = 0;
 let game = null;
 let roundTimer;
 let connected = false;
+let compatible = false;
 let lastLiveAt = 0;
-let liveCount = 0;
+let live = null;
+let overlayActive = false;
 let logFilter = 'all';
 let logs = [];
 let savedGift = null;
@@ -56,12 +53,12 @@ async function api(path, method, body) {
       signal: AbortSignal.timeout(10000)
     });
   } catch (error) {
-    throw new Error(error.name === 'TimeoutError' ? 'Сервер не ответил вовремя. Проверьте результат перед повтором.' : 'Сервер недоступен. Проверьте, запущено ли приложение.');
+    throw new Error(error.name === 'TimeoutError' ? 'Server timed out. Check the result before retrying.' : 'Local server unavailable. Check that the app is running.');
   }
   const result = await response.json().catch(() => null);
   if (!response.ok || !result) {
     const message = result?.error;
-    throw Object.assign(new Error(message && message !== 'Not found' ? message : `Ошибка сервера (${response.status})`), { status: response.status });
+    throw Object.assign(new Error(message && message !== 'Not found' ? message : `Server error (${response.status})`), { status: response.status });
   }
   return result;
 }
@@ -102,22 +99,21 @@ function getGift(id) {
 }
 
 function renderControls() {
-  const ready = connected && Boolean(config);
+  const ready = connected && compatible && Boolean(config);
   const overlayReady = roundAvailable();
   const socketState = tikfinity?.state;
-  const socketBusy = !connected || busy.has('socket');
+  const socketBusy = !ready || busy.has('socket');
   $('connect').disabled = socketBusy || socketState === 'connecting' || socketState === 'connected';
   $('disconnect').disabled = socketBusy || !socketState || socketState === 'offline';
   for (const button of commandButtons) {
-    button.disabled = !overlayReady || busy.has(button.dataset.command.startsWith('poll') ? 'poll' : 'round');
+    button.disabled = !overlayReady || busy.has('round');
   }
   $('round-toggle').disabled = !overlayReady || busy.has('round');
-  $('demo-join').disabled = !ready || busy.has('demo');
-  $('demo-like').disabled = !ready || busy.has('demo');
+  $('demo-join').disabled = !overlayReady || busy.has('demo');
+  $('demo-like').disabled = !overlayReady || !likesThreshold() || busy.has('demo');
   giftSelect.disabled = !ready || !giftSelect.value || busy.has('demo');
   $('demo-send').disabled = giftSelect.disabled;
-  $('poll-apply').disabled = !ready || !overlayReady || busy.has('poll') || busy.has('settings');
-  $('settings-fields').disabled = !ready || busy.has('settings') || busy.has('poll');
+  $('settings-fields').disabled = !ready || busy.has('settings');
   $('settings-save').disabled = $('settings-revert').disabled = drafts.size === 0;
   $('gift-add').disabled = !ready || busy.has('import');
   $('import-button').disabled = !ready || busy.has('import');
@@ -126,7 +122,7 @@ function renderControls() {
   $('gift-fields').disabled = !ready || busy.has('gift');
   $('gift-close').disabled = busy.has('gift');
   const currentGift = savedGift && getGift(savedGift.id);
-  $('gift-test').disabled = !currentGift?.enabled || busy.has('demo');
+  $('gift-test').disabled = !ready || !currentGift?.enabled || busy.has('demo');
 }
 
 function badge(id, message, tone) {
@@ -137,16 +133,16 @@ function badge(id, message, tone) {
 
 function renderConnection() {
   const states = {
-    offline: ['Отключён', 'neutral'], connecting: ['Подключается…', 'wait'],
-    connected: ['Подключён', 'ok'], reconnecting: ['Повтор подключения…', 'wait'],
-    error: ['Ошибка подключения', 'error']
+    offline: ['Disconnected', 'neutral'], connecting: ['Connecting…', 'wait'],
+    connected: ['Connected to TikFinity', 'ok'], reconnecting: ['Reconnecting…', 'wait'],
+    error: ['Connection error', 'error']
   };
-  badge('socket-status', ...(connected ? (states[tikfinity?.state] || ['Нет данных', 'neutral']) : ['Нет связи с панелью', 'neutral']));
+  badge('socket-status', ...(connected ? (states[tikfinity?.state] || ['Waiting for server', 'neutral']) : ['Server unavailable', 'neutral']));
   const error = $('socket-error');
   error.textContent = connected ? tikfinity?.lastError || '' : '';
   error.hidden = !error.textContent;
-  $('live-events').textContent = liveCount ? `Получено: ${number.format(liveCount)}` : 'Не получены';
-  $('live-detail').textContent = lastLiveAt ? `Последнее в ${time.format(lastLiveAt)}` : 'За время работы этого пульта';
+  $('live-events').textContent = live === false ? 'LIVE ended' : lastLiveAt ? 'LIVE events received' : 'No events received';
+  $('live-detail').textContent = lastLiveAt ? `Last event at ${time.format(lastLiveAt)}` : 'Socket connection alone does not mean LIVE is running.';
   renderControls();
 }
 
@@ -155,36 +151,36 @@ function roundPaused() {
 }
 
 function roundAvailable() {
-  return connected && game?.ts && Date.now() - game.ts < 15000;
+  return connected && compatible && overlayActive && game?.ts && Date.now() - game.ts < 5500;
 }
 
 function renderRound() {
   const active = roundAvailable();
   clearTimeout(roundTimer);
-  if (active) roundTimer = setTimeout(renderRound, Math.max(1, game.ts + 15000 - Date.now()));
+  if (active) roundTimer = setTimeout(renderRound, Math.max(1, game.ts + 5500 - Date.now()));
+  badge('overlay-status', active ? 'Active overlay' : 'No active overlay', active ? 'ok' : 'neutral');
   let status;
-  if (!active) status = 'Откройте экран игры, чтобы управлять раундом.';
+  if (!active) status = connected && !compatible ? 'Restart the Arena server to control the round.' : 'Open the overlay to control the round.';
   else if (game.phase === 'countdown') {
-    status = 'До старта';
-    if (Number.isFinite(game.queueLength)) status += ` · В очереди: ${number.format(game.queueLength)}`;
-    if (roundPaused()) status += ' · На паузе';
-  } else if (roundPaused()) status = 'На паузе';
-  else status = game.roundEnded || game.phase === 'ended' ? 'Раунд завершён' : 'Оверлей на связи';
+    status = 'Lobby';
+    if (Number.isFinite(game.queueLength)) status += ` · Waiting: ${number.format(game.queueLength)}`;
+    if (roundPaused()) status += ' · Paused';
+  } else if (roundPaused()) status = 'Paused';
+  else status = game.roundEnded ? 'Round complete' : game.warmup ? 'Bot warm-up' : 'In play';
+  $('round-queue').hidden = !active || !game.queue?.length;
+  $('round-queue').textContent = active && game.queue?.length ? `Next round: ${game.queue.map((name, i) => `#${i + 1} ${name}`).join(' · ')}` : '';
   if ($('round-status').textContent !== status) $('round-status').textContent = status;
   if (!active) {
-    $('round-number').textContent = '—';
     $('round-time').textContent = '—:—';
     $('round-players').textContent = '—';
   } else {
-    const round = game.roundNumber ?? game.round;
     const seconds = game.timeLeftSec ?? game.remainingSec;
     const players = game.playerCount ?? game.aliveCount ?? (Array.isArray(game.players) ? game.players.length : game.players);
-    $('round-number').textContent = Number.isFinite(round) ? `№ ${round}` : '—';
     const total = Math.max(0, Math.ceil(seconds));
     $('round-time').textContent = Number.isFinite(seconds) ? `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}` : '—:—';
     $('round-players').textContent = Number.isFinite(players) ? number.format(players) : '—';
   }
-  const toggle = active && roundPaused() ? 'Продолжить' : 'Пауза';
+  const toggle = active && roundPaused() ? 'Resume' : 'Pause';
   if ($('round-toggle').textContent !== toggle) $('round-toggle').textContent = toggle;
   renderLivePlayers(active ? game.players : []);
   renderControls();
@@ -205,21 +201,21 @@ function renderLivePlayers(players) {
     const info = element('div', null, 'live-player-info');
     info.append(
       element('strong', p.name + (p.isBot ? ' 🤖' : '')),
-      element('small', `${p.cells} кл. · ${p.balls} ш.`)
+      element('small', `${p.cells} cells · ${p.balls} balls`)
     );
     const btns = element('div', null, 'live-player-actions');
     const acts = [
-      { effect: 'ball', label: '+1', title: 'Выдать +1 шар (20с)' },
-      { effect: 'speed', label: '⚡', title: 'Выдать ускорение ×2' },
-      { effect: 'mega', label: '🔥', title: 'Выдать мега-шар' },
-      { effect: 'bomb', label: '💣', title: 'Сбросить бомбу в лидера' },
-      { effect: 'win', label: '👑', title: 'Засчитать победу в раунде' },
-      { effect: '__remove__', label: '✕', title: 'Удалить игрока с арены', danger: true }
+      { effect: 'ball', label: '+1', title: 'Grant one ball (20s)' },
+      { effect: 'speed', label: '⚡', title: 'Grant double speed' },
+      { effect: 'mega', label: '🔥', title: 'Grant a mega ball' },
+      { effect: 'bomb', label: '💣', title: 'Bomb the leading opponent' },
+      { effect: '__remove__', label: '✕', title: 'Remove player from the arena', danger: true }
     ];
     for (const a of acts) {
       const b = element('button', a.label, a.danger ? 'mini-grant-btn is-danger' : 'mini-grant-btn');
       b.type = 'button';
       b.title = a.title;
+      b.setAttribute('aria-label', `${a.title}: ${p.name}`);
       b.dataset.playerId = String(p.id);
       b.dataset.playerName = p.name;
       b.dataset.effect = a.effect;
@@ -287,28 +283,28 @@ function renderCatalog() {
     const card = element('li', null, 'gift-card');
     const details = element('div');
     const meta = element('p', null, 'gift-meta');
-    const tag = element('span', gift.enabled ? effects.get(gift.effect)?.label || gift.effect : 'Выключен', `gift-tag${gift.enabled ? '' : ' off'}`);
-    meta.append(tag, ` ${number.format(gift.coins)} мон.`, gift.tiktokId ? ` · ID ${gift.tiktokId}` : '');
+    const tag = element('span', gift.enabled ? effects.get(gift.effect)?.label || gift.effect : gift.effect ? 'Disabled' : 'No effect configured', `gift-tag${gift.enabled ? '' : ' off'}`);
+    meta.append(tag, ` ${number.format(gift.coins)} coins`, gift.tiktokId ? ` · ID ${gift.tiktokId}` : '');
     details.append(element('p', gift.name, 'gift-title'), meta);
-    if (gift.description) details.append(element('p', gift.description, 'gift-description'));
-    const edit = element('button', 'Править', 'button');
+    if (effects.has(gift.effect)) details.append(element('p', effects.get(gift.effect).description, 'gift-description'));
+    const edit = element('button', 'Edit', 'button');
     edit.type = 'button';
     edit.dataset.giftId = gift.id;
-    edit.setAttribute('aria-label', `Изменить подарок «${gift.name}»`);
+    edit.setAttribute('aria-label', `Edit gift: ${gift.name}`);
     card.append(imageTile(safeImage(gift.image)), details, edit);
     return card;
   });
   list.replaceChildren(...cards);
   if (focusedId) [...list.querySelectorAll('button')].find((button) => button.dataset.giftId === focusedId)?.focus({ preventScroll: true });
-  $('gift-count').textContent = query ? `${matches.length} из ${config.gifts.length}` : `В каталоге: ${config.gifts.length}`;
+  $('gift-count').textContent = query ? `${matches.length} of ${config.gifts.length}` : `${config.gifts.length} gifts`;
   $('gift-empty').hidden = matches.length > 0;
-  $('gift-empty').textContent = query ? 'Ничего не найдено. Попробуйте другое название или ID.' : 'Добавьте подарок вручную или импортируйте каталог.';
+  $('gift-empty').textContent = query ? 'No matches. Try another name or ID.' : 'Add a gift or import a catalog.';
 }
 
 function renderGiftSelect() {
   const previous = giftSelect.value;
-  const options = config.gifts.map((gift) => new Option(`${gift.name}${gift.enabled ? '' : ' (выключен)'}`, gift.id));
-  giftSelect.replaceChildren(...(options.length ? options : [new Option('Нет подарков', '')]));
+  const options = config.gifts.map((gift) => new Option(`${gift.name}${gift.enabled ? '' : ' (no effect)'}`, gift.id));
+  giftSelect.replaceChildren(...(options.length ? options : [new Option('No gifts', '')]));
   if (options.some((option) => option.value === previous)) giftSelect.value = previous;
 }
 
@@ -322,6 +318,10 @@ function setField(input, value) {
   else input.value = value ?? '';
 }
 
+function likesThreshold() {
+  return config?.settings.joinViaLikes ? config.settings.likesToJoin : 0;
+}
+
 function renderSettings() {
   const values = config.settings;
   for (const input of settingsInputs) {
@@ -329,11 +329,14 @@ function renderSettings() {
     if (!drafts.has(input.name)) setField(input, values[input.name]);
   }
   $('demo-join').textContent = values.joinCommand;
+  const threshold = likesThreshold();
+  $('demo-like').textContent = threshold ? `Send ${number.format(threshold)} likes` : 'Like entry disabled';
+  $('demo-entry-rule').textContent = threshold ? `${number.format(threshold)} likes to join free. Chat is optional.` : `Type ${values.joinCommand} to join free.`;
   renderSettingsNote();
 }
 
 function renderSettingsNote() {
-  $('settings-note').textContent = drafts.size ? 'Есть несохранённые правки' : 'Сохранено';
+  $('settings-note').textContent = drafts.size ? 'Unsaved changes' : 'Saved';
   renderControls();
 }
 
@@ -354,7 +357,7 @@ function logRow(entry) {
   const row = element('li');
   const stamp = element('time', time.format(entry.at));
   stamp.dateTime = new Date(entry.at).toISOString();
-  const label = entry.source === 'live' ? 'Эфир' : entry.source === 'demo' ? 'Демо' : 'Сервер';
+  const label = entry.source === 'live' ? 'LIVE' : entry.source === 'demo' ? 'Demo' : 'Server';
   row.append(stamp, element('span', label, `log-label ${entry.source}`), element('span', entry.message, entry.level === 'error' ? 'is-error' : ''));
   return row;
 }
@@ -364,7 +367,7 @@ function renderLog() {
   $('log-list').replaceChildren(...entries.map(logRow));
   $('log-list').hidden = entries.length === 0;
   $('log-empty').hidden = entries.length > 0;
-  $('log-empty').textContent = logFilter === 'all' ? 'Событий пока нет.' : 'Для этого фильтра пока нет событий.';
+  $('log-empty').textContent = logFilter === 'all' ? 'No events yet.' : 'No events for this filter.';
 }
 
 function appendLog(entry) {
@@ -379,30 +382,29 @@ function appendLog(entry) {
   $('log-empty').hidden = !list.hidden;
 }
 
-function onTikTok(event, at) {
+function onTikTok(event, at, delivery) {
   if (!event) return;
   const source = event.source === 'tikfinity' ? 'live' : event.source === 'demo' ? 'demo' : 'system';
   if (source === 'live') {
-    lastLiveAt = at || Date.now();
-    liveCount++;
-    $('live-events').textContent = `Получено: ${number.format(liveCount)}`;
-    $('live-detail').textContent = `Последнее в ${time.format(lastLiveAt)}`;
+    if (event.type === 'liveStatus') live = event.live;
+    else lastLiveAt = at || Date.now();
+    renderConnection();
   }
-  const name = event.user?.name || 'Гость';
+  const name = event.user?.name || 'Viewer';
   let message;
   switch (event.type) {
     case 'chat': message = `${name}: ${event.text}`; break;
-    case 'like': message = `${name}: +${event.count} лайков`; break;
+    case 'like': message = `${name}: +${event.count} likes`; break;
     case 'gift':
       if (event.final === false) return;
-      message = `${name}: ${event.gift?.name || 'подарок'} ×${event.count}`;
+      message = `${name}: ${event.gift?.name || 'Gift'} ×${number.format(event.count)} · ${delivery?.status || 'Received'}`;
       break;
-    case 'viewers': message = `Зрителей: ${event.count}`; break;
-    case 'liveStatus': message = event.live ? 'Эфир начался' : 'Эфир завершён'; break;
-    case 'member': message = `${name} вошёл в эфир`; break;
-    case 'follow': message = `${name} подписался`; break;
-    case 'share': message = `${name} поделился эфиром`; break;
-    case 'subscribe': message = `${name} оформил подписку`; break;
+    case 'viewers': message = `Viewers: ${event.count}`; break;
+    case 'liveStatus': message = event.live ? 'LIVE started' : 'LIVE ended'; break;
+    case 'member': message = `${name} joined the LIVE`; break;
+    case 'follow': message = `${name} followed`; break;
+    case 'share': message = `${name} shared the LIVE`; break;
+    case 'subscribe': message = `${name} subscribed`; break;
     default: return;
   }
   appendLog({ source, message, at: at || Date.now() });
@@ -414,35 +416,74 @@ function updateSocket(status) {
   renderConnection();
 }
 
+function showDelivery(summary) {
+  if (!summary) return;
+  $('delivery-totals').textContent = `${number.format(summary.received)} gifts received · ${number.format(summary.applied)} units applied · ${number.format(summary.pending)} units pending (${number.format(summary.pendingEvents)} events) · ${number.format(summary.unconfigured)} gifts without effect · ${number.format(summary.duplicates)} duplicates rejected`;
+  $('delivery-empty').hidden = summary.events > 0;
+  $('delivery-list').replaceChildren(...summary.recent.map(({ event, total, applied, status, reason }) => {
+    const row = element('li');
+    const unit = effects.get(event.gift.effect)?.unit || 'units';
+    row.append(element('span', event.source === 'demo' ? 'Demo' : 'LIVE'), element('strong', `${event.gift.name} ×${number.format(event.count)}`),
+      element('span', `${event.user.name} · ${status} · ${total ? `${number.format(applied)} ${unit} applied, ${number.format(total - applied)} pending · ` : ''}${reason}`));
+    return row;
+  }));
+}
+
+function updateDeliveryState(message) {
+  overlayActive = message.overlayActive === true;
+  if (message.liveInput) ({ lastEventAt: lastLiveAt, live } = message.liveInput);
+  showDelivery(message.gifts);
+}
+
+setInterval(async () => {
+  if (!connected || !compatible) return;
+  try {
+    updateDeliveryState(await api('/delivery'));
+    renderConnection();
+    renderRound();
+  } catch {}
+}, 1800);
+
 const stream = new EventSource('/api/events');
 stream.addEventListener('error', () => {
   connected = false;
-  badge('panel-status', 'Связь потеряна · повтор…', 'error');
+  badge('panel-status', 'Local server disconnected · retrying…', 'error');
   renderConnection();
   renderRound();
 });
 stream.addEventListener('message', ({ data }) => {
   let msg;
   try { msg = JSON.parse(data); } catch { return; }
+  if (!compatible && msg.type !== 'hello') return;
   switch (msg.type) {
     case 'hello':
+      connected = true;
+      compatible = msg.overlayProtocol === OVERLAY_PROTOCOL;
+      $('compat-warning').hidden = compatible;
+      badge('panel-status', compatible ? 'Local server online' : 'Server restart required', compatible ? 'ok' : 'error');
+      if (!compatible) {
+        overlayActive = false;
+        $('delivery-totals').textContent = 'Gift delivery unavailable until the Arena server is restarted.';
+        renderConnection();
+        renderRound();
+        break;
+      }
       if (!config) {
         logs = (msg.logs || []).filter((entry) => entry.level !== 'gift').slice(-80).reverse().map((entry) => ({ ...entry, source: 'system' }));
         renderLog();
       }
-      connected = true;
       effects.clear();
       for (const effect of msg.effects || []) effects.set(effect.id, effect);
-      badge('panel-status', 'Локальный сервер на связи', 'ok');
       applyConfig(msg.config, true);
-      updateSocket(msg.tikfinity);
       game = msg.gameState;
+      updateDeliveryState(msg);
+      updateSocket(msg.tikfinity);
       renderRound();
       break;
     case 'config': applyConfig(msg.config); break;
     case 'status': updateSocket(msg.tikfinity); break;
-    case 'gameState': game = msg.state; renderRound(); break;
-    case 'tiktok': onTikTok(msg.event, msg.at); break;
+    case 'gameState': game = msg.state; overlayActive = true; showDelivery(msg.gifts); renderRound(); break;
+    case 'tiktok': onTikTok(msg.event, msg.at, msg.delivery); break;
     case 'log':
       if (msg.level !== 'gift') appendLog({ ...msg, source: 'system' });
       break;
@@ -453,9 +494,9 @@ stream.addEventListener('message', ({ data }) => {
 $('copy-overlay').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(overlayUrl);
-    notice('Ссылка на оверлей скопирована.');
+    notice('Overlay link copied.');
   } catch {
-    window.prompt('Скопируйте ссылку на оверлей:', overlayUrl);
+    window.prompt('Copy the overlay link:', overlayUrl);
   }
 });
 
@@ -474,9 +515,9 @@ function command(name, payload = {}) {
 }
 
 function sendCommand(name, payload) {
-  run(name.startsWith('poll') ? 'poll' : 'round', async () => {
+  run('round', async () => {
     await command(name, payload);
-    notice(roundAvailable() ? 'Команда отправлена.' : 'Команда отправлена, но оверлей не на связи.');
+    notice('Command sent to the active overlay.');
   });
 }
 
@@ -484,8 +525,8 @@ $('round-toggle').addEventListener('click', () => sendCommand(roundAvailable() &
 for (const button of commandButtons) {
   button.addEventListener('click', () => {
     const name = button.dataset.command;
-    if (name === 'reset' && !window.confirm('Сбросить игру? Прогресс текущей игры будет потерян.')) return;
-    sendCommand(name, name === 'pollShow' ? { options: presets.map(({ settings, ...preset }) => preset) } : {});
+    if (name === 'reset' && !window.confirm('Reset the round and player scores? Pending gifts are kept.')) return;
+    sendCommand(name);
   });
 }
 
@@ -497,15 +538,25 @@ function sendDemo(kind, extra) {
   const input = $('demo-name');
   if (!input.reportValidity()) return;
   const name = input.value.trim();
-  if (!name) { notice('Укажите имя демо-игрока.', true); input.focus(); return; }
+  if (!name) { notice('Enter a demo player name.', true); input.focus(); return; }
   run('demo', async () => {
-    await demo(kind, name, extra);
-    notice(`Демо-событие отправлено: ${name}.`);
+    const result = await demo(kind, name, extra);
+    notice(demoReceipt(result, name));
   });
 }
 
+function demoReceipt({ delivery, overlayActive: active }, name) {
+  if (!delivery) return active ? `Demo event sent: ${name}.` : 'No active overlay; demo input was not delivered.';
+  const receipt = `${delivery.event.gift.name} ×${number.format(delivery.event.count)} · ${delivery.status}`;
+  if (!delivery.total) return receipt;
+  return `${receipt}. ${active ? 'Check Gift delivery for the outcome.' : 'No active overlay. The server saved this gift for later.'}`;
+}
+
 $('demo-join').addEventListener('click', () => sendDemo('chat', { text: config.settings.joinCommand }));
-$('demo-like').addEventListener('click', () => sendDemo('likes', { count: 25 }));
+$('demo-like').addEventListener('click', () => {
+  const count = likesThreshold();
+  if (count > 0) sendDemo('likes', { count });
+});
 $('demo-send').addEventListener('click', () => {
   const count = $('demo-count');
   if (getGift(giftSelect.value) && count.reportValidity()) sendDemo('gift', { giftId: giftSelect.value, count: count.valueAsNumber });
@@ -515,27 +566,6 @@ async function putSettings(settings) {
   const result = await api('/settings', 'PUT', { settings });
   applyConfig(result.config);
 }
-
-presetSelect.replaceChildren(...presets.map((preset) => new Option(preset.label, preset.id)));
-function updatePreset() {
-  $('preset-detail').textContent = presets.find((preset) => preset.id === presetSelect.value).description;
-}
-presetSelect.addEventListener('change', updatePreset);
-updatePreset();
-
-$('poll-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const { settings, ...result } = presets.find((preset) => preset.id === presetSelect.value);
-  run('poll', async () => {
-    await putSettings(settings);
-    try {
-      await command('pollResult', result);
-    } catch (error) {
-      throw new Error(`Пресет сохранён, но итог не отправлен. ${error.message}`);
-    }
-    notice(`Пресет «${result.label}» применён. ${roundAvailable() ? 'Итог отправлен в оверлей.' : 'Оверлей не на связи.'}`);
-  });
-});
 
 settingsForm.addEventListener('input', ({ target }) => {
   if (fieldValue(target) === config.settings[target.name]) drafts.delete(target.name);
@@ -556,7 +586,7 @@ settingsForm.addEventListener('submit', (event) => {
     await putSettings(patch);
     drafts.clear();
     renderSettings();
-    notice('Настройки сохранены.');
+    notice('Settings saved.');
   });
 });
 
@@ -583,13 +613,13 @@ function renderGiftPicker() {
   const list = giftDirectory.filter((g) => !q || g.name.toLowerCase().includes(q) || String(g.tiktokId).includes(q));
   container.replaceChildren();
   if (!list.length) {
-    container.append(element('p', giftDirectory.length ? 'Ничего не найдено' : 'Загрузка списка TikTok…', 'hint'));
+    container.append(element('p', giftDirectory.length ? 'No matching gifts' : 'TikTok directory unavailable', 'hint'));
     return;
   }
   for (const g of list) {
     const btn = element('button', null, 'gift-picker-item');
     btn.type = 'button';
-    btn.title = `${g.name} · ${number.format(g.coins)} мон. · ID ${g.tiktokId}`;
+    btn.title = `${g.name} · ${number.format(g.coins)} coins · ID ${g.tiktokId}`;
     const img = element('img');
     img.src = g.image;
     img.alt = g.name;
@@ -607,24 +637,30 @@ function renderGiftPicker() {
       setField(giftFields.image, g.image);
       $('gift-file').value = '';
       updatePreview();
-      giftMessage(`Выбран «${g.name}» (ID ${g.tiktokId}, ${number.format(g.coins)} мон.). Выберите эффект и сохраните.`);
+      giftMessage(`${g.name} selected (ID ${g.tiktokId}, ${number.format(g.coins)} coins). Choose an effect and save.`);
     });
     container.append(btn);
   }
 }
+
+function renderGiftRule() {
+  $('gift-rule').textContent = effects.get(giftFields.effect.value)?.description || 'No effect configured';
+}
+giftFields.effect.addEventListener('change', renderGiftRule);
 
 function openGift(gift, trigger) {
   savedGift = gift || null;
   dialogTrigger = trigger;
   giftForm.reset();
   const values = gift || { coins: 1, effect: 'ball', enabled: true };
-  giftFields.effect.replaceChildren(...[...effects.values()].map(({ id, label }) => new Option(label, id)));
+  giftFields.effect.replaceChildren(new Option('No effect configured', ''), ...[...effects.values()].map(({ id, label }) => new Option(label, id)));
   for (const key of ['name', 'tiktokId', 'coins', 'effect', 'description', 'image', 'enabled']) setField(giftFields[key], values[key]);
-  $('gift-editor-title').textContent = gift ? 'Изменить подарок' : 'Добавить подарок';
-  $('gift-editor-id').textContent = gift ? `ID в каталоге: ${gift.id}` : '';
+  renderGiftRule();
+  $('gift-editor-title').textContent = gift ? 'Edit gift' : 'Add gift';
+  $('gift-editor-id').textContent = gift ? `Catalog ID: ${gift.id}` : '';
   $('gift-editor-id').hidden = !gift;
   $('gift-test').hidden = !gift;
-  $('gift-test').title = gift?.enabled ? 'Отправить сохранённый подарок от имени «Тест подарка»' : 'Сначала включите и сохраните подарок';
+  $('gift-test').title = 'Send a local simulation of this gift';
   if ($('gift-picker-search')) $('gift-picker-search').value = '';
   giftMessage('');
   updatePreview();
@@ -634,15 +670,15 @@ function openGift(gift, trigger) {
 }
 
 function verifiedImageFile(file) {
-  if (file.size > 900 * 1024) throw new Error('Выберите картинку до 900 КБ.');
-  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(file.type)) throw new Error('Выберите PNG, JPG, WEBP или GIF.');
+  if (file.size > 900 * 1024) throw new Error('Choose an image up to 900 KB.');
+  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(file.type)) throw new Error('Choose a PNG, JPG, WEBP, or GIF image.');
 }
 
 function fileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.addEventListener('load', () => resolve(reader.result), { once: true });
-    reader.addEventListener('error', () => reject(new Error('Не удалось прочитать картинку.')), { once: true });
+    reader.addEventListener('error', () => reject(new Error('Could not read the image.')), { once: true });
     reader.readAsDataURL(file);
   });
 }
@@ -689,14 +725,14 @@ giftForm.addEventListener('submit', (event) => {
   const values = Object.fromEntries(['name', 'tiktokId', 'coins', 'effect', 'description', 'image', 'enabled'].map((key) => [key, fieldValue(giftFields[key])]));
   const file = $('gift-file').files[0];
   run('gift', async () => {
-    if (original && !getGift(original.id)) throw new Error('Подарок больше не найден. Откройте каталог заново.');
-    if (!values.name) throw new Error('Укажите название подарка.');
+    if (original && !getGift(original.id)) throw new Error('Gift no longer exists. Reopen the catalog.');
+    if (!values.name) throw new Error('Enter a gift name.');
     const normalizedName = values.name.replace(/\s+/g, ' ').toLowerCase();
     if ((!original || values.name !== original.name) && config.gifts.some((gift) => gift.id !== original?.id && gift.name.toLowerCase() === normalizedName)) {
-      throw new Error('Подарок с таким названием уже есть. Откройте его для редактирования.');
+      throw new Error('A gift with that name already exists. Edit the existing entry.');
     }
     if (values.tiktokId && values.tiktokId !== original?.tiktokId && config.gifts.some((gift) => gift.id !== original?.id && gift.tiktokId === values.tiktokId)) {
-      throw new Error('Подарок с таким ID TikTok уже есть.');
+      throw new Error('A gift with that TikTok ID already exists.');
     }
     if (file) {
       verifiedImageFile(file);
@@ -705,7 +741,7 @@ giftForm.addEventListener('submit', (event) => {
       $('gift-file').value = '';
       updatePreview();
     } else if (values.image && !safeImage(values.image)) {
-      throw new Error('Укажите HTTPS-ссылку или путь /uploads/… либо /assets/…');
+      throw new Error('Enter an HTTPS URL, an /uploads/ path, or an /assets/ path.');
     }
     const patch = original ? Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== original[key])) : values;
     if (Object.keys(patch).length) {
@@ -713,18 +749,17 @@ giftForm.addEventListener('submit', (event) => {
       applyConfig(result.config);
     }
     dialog.close();
-    notice('Подарок сохранён.');
+    notice('Gift saved.');
   }, giftMessage);
 });
 
 $('gift-test').addEventListener('click', () => {
   const gift = savedGift && getGift(savedGift.id);
   if (!gift?.enabled) return;
-  const name = 'Тест подарка';
+  const name = 'Gift Test';
   run('gift', async () => {
-    await demo('chat', name, { text: config.settings.joinCommand });
-    await demo('gift', name, { giftId: gift.id, count: 1 });
-    giftMessage(`Подарок «${gift.name}» отправлен от имени «${name}».`);
+    if (roundAvailable()) await demo('chat', name, { text: config.settings.joinCommand });
+    giftMessage(demoReceipt(await demo('gift', name, { giftId: gift.id, count: 1 }), name));
   }, giftMessage);
 });
 
@@ -732,16 +767,16 @@ $('live-players-list')?.addEventListener('click', (event) => {
   const btn = event.target.closest('button[data-effect]');
   if (!btn) return;
   const playerId = Number(btn.dataset.playerId);
-  const playerName = btn.dataset.playerName || 'Игрок';
+  const playerName = btn.dataset.playerName || 'Player';
   const effect = btn.dataset.effect;
   run('round', async () => {
     if (effect === '__remove__') {
       await command('removePlayer', { playerId });
-      notice(`Игрок ${playerName} удалён с арены.`);
+      notice(`Removal requested for ${playerName}.`);
       return;
     }
     await command('grantEffect', { playerId, effect, count: 1 });
-    notice(`Выдан эффект «${effects.get(effect)?.label || effect}» игроку ${playerName}.`);
+    notice(`Requested ${effects.get(effect)?.label || effect} for ${playerName}.`);
   });
 });
 
@@ -749,7 +784,7 @@ $('apply-balanced-gifts').addEventListener('click', () => {
   run('import', async () => {
     const result = await api('/gifts/apply-balanced', 'POST', {});
     applyConfig(result.config);
-    notice('Настроены подарки: 1 / 10 / 30 / 100 / 200 / 400 / 1000 монет (+ эквиваленты).');
+    notice('Launch gifts loaded. Check the six named gifts and their effect rules.');
   });
 });
 
@@ -757,7 +792,7 @@ $('load-popular-gifts').addEventListener('click', () => {
   run('import', async () => {
     const result = await api('/gifts/load-popular', 'POST', {});
     applyConfig(result.config);
-    notice(`Загружен список популярных подарков TikTok (${result.added} шт.) с ID и иконками.`);
+    notice(`Loaded ${result.added} TikTok directory entries.`);
   });
 });
 
@@ -767,28 +802,28 @@ $('import-file').addEventListener('change', (event) => {
   event.target.value = '';
   if (!file) return;
   run('import', async () => {
-    if (file.size > 1024 * 1024) throw new Error('Выберите JSON до 1 МБ.');
+    if (file.size > 1024 * 1024) throw new Error('Choose a JSON file up to 1 MB.');
     let raw;
     try { raw = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
-    catch { throw new Error('Не удалось прочитать JSON-файл.'); }
+    catch { throw new Error('Could not read the JSON file.'); }
     const entries = Array.isArray(raw) ? raw : raw?.gifts;
-    if (!Array.isArray(entries) || !entries.length || entries.length > 250) throw new Error('Нужен массив подарков или объект с полем gifts (1–250 записей).');
+    if (!Array.isArray(entries) || !entries.length || entries.length > 250) throw new Error('Provide a gift array or a gifts field with 1–250 entries.');
     const gifts = entries.map((item, index) => {
       const tiktokId = typeof item?.tiktokId === 'number' ? String(item.tiktokId) : item?.tiktokId;
       const name = item?.name;
       const coins = item?.coins ?? 0;
       const image = item?.image ?? '';
       if (typeof name !== 'string' || !name.trim() || (tiktokId != null && typeof tiktokId !== 'string') || !Number.isInteger(coins) || coins < 0 || coins > 10000000 || typeof image !== 'string') {
-        throw new Error(`Запись № ${index + 1}: проверьте tiktokId, name, coins и image.`);
+        throw new Error(`Entry ${index + 1}: check tiktokId, name, coins, and image.`);
       }
       return { tiktokId: tiktokId?.trim() || '', name: name.trim(), coins, image: image.trim() };
     });
     try {
       const result = await api('/gifts/import', 'POST', { gifts });
       applyConfig(result.config);
-      notice('Каталог импортирован.');
+      notice('Gift catalog imported.');
     } catch (error) {
-      if (error.status === 404) throw new Error('Эта версия сервера не поддерживает импорт каталога.');
+      if (error.status === 404) throw new Error('This server version does not support catalog import.');
       throw error;
     }
   });

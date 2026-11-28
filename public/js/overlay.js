@@ -9,21 +9,20 @@ const item = (tag, text, className) => {
 };
 
 const STARTER_BOTS = ['Pip', 'Dot', 'Zig'].map((name) => ({ id: `bot:${name}`, name }));
-const GIFT_LABELS = Object.freeze({
-  ball: '+1 Ball (20s)',
-  speed: 'x2 Speed (12s)',
-  multiball: '+3 Balls (20s)',
-  lightning: '+12 Cells',
-  freeze: 'Freeze 5s',
-  mega: 'Mega Ball',
-  rain: '+20 Cells',
-  shield: 'Shield 15s',
-  bomb: '5×5 Bomb',
-  steal: 'Steal Cells',
-  win: 'INSTANT WIN!'
-});
-const SNAPSHOT_STORAGE_KEY = 'arena_live_snapshot_v1';
-const RANKS = [{ title: 'Territory', interval: 12000 }, { title: 'Top gifters', interval: 8000 }, { title: 'Wins', interval: 8000 }];
+const number = new Intl.NumberFormat('en-US');
+const WARMUP_SECONDS = 20;
+const OVERLAY_PROTOCOL = 2;
+const GIFT_NOTICE_MS = 2500;
+const RESTART_REQUIRED = 'Restart the Arena server with start.bat, then refresh this page.';
+
+async function overlayRequest(path, body) {
+  const response = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(2500)
+  });
+  if (!response.ok) throw Object.assign(new Error('Overlay sync failed'), { status: response.status });
+  return response.json();
+}
 
 function giftArt(gift, effect) {
   const box = item('div', effect.icon || '🎁', 'gift-art');
@@ -39,46 +38,40 @@ function giftArt(gift, effect) {
 }
 
 class BroadcastArena extends TerritoryArenaGame {
+  likesEntry() {
+    return this.settings.joinViaLikes && this.settings.likesToJoin > 0
+      ? `${number.format(this.settings.likesToJoin)} likes to join free` : '';
+  }
+
   applyConfig(config) {
     const { settings } = config;
+    if (config.revision <= this.configRevision) return;
+    this.configRevision = config.revision;
     this.settings = { ...this.settings, ...settings };
     window.applyArenaLayout?.(settings);
     this.sound.enabled = settings.sound;
     const command = settings.joinCommand || '!join';
-    const joinLine = item('div', undefined, 'join-line');
-    joinLine.append(item('kbd', command), item('span', 'to play'));
-    view('joinHint').replaceChildren(joinLine);
-    if (settings.joinViaLikes && settings.likesToJoin > 0) {
-      view('joinHint').append(item('small', `${settings.likesToJoin} ❤️ = join / +1 ball`, 'join-sub'));
-    }
+    const likes = this.likesEntry();
+    const chat = item('div', undefined, likes ? 'join-sub join-alternative' : 'join-line');
+    chat.append(likes ? 'Or type ' : 'Type ', item('kbd', command), likes ? ' in chat' : ' to play free.');
+    view('joinHint').replaceChildren(item('strong', 'Claim the most territory.'),
+      ...(likes ? [item('div', likes, 'join-line likes-entry')] : []), chat);
     view('joinHint').hidden = settings.showJoinHint === false;
-    view('emptyHint').textContent = `Type ${command} to play`;
+    view('emptyHint').textContent = likes || `Type ${command} to play free`;
     this.gifts = config.gifts
       .filter((gift) => gift.enabled && gift.effect)
       .sort((a, b) => (a.coins || 0) - (b.coins || 0));
-    this.shelfPage ||= 0;
     this.renderShelf();
-    clearInterval(this.shelfTimer);
-    if (this.gifts.length > this.cardsPerPage()) {
-      this.shelfTimer = setInterval(() => {
-        this.shelfPage = (this.shelfPage + this.gifts.length - 1) % this.gifts.length;
-        this.renderShelf(true);
-      }, settings.showcaseRotateSec * 1000);
-    }
-    if (!this.phase) {
-      if (!this.tryRestoreLocalSnapshot()) this.startNewRound();
-    }
+    this.renderReady();
   }
 
   cardsPerPage() {
-    return Math.min(this.settings.showcaseCount || 7, 7, this.gifts.length);
+    return Math.min(this.settings.showcaseCount || 3, 3, this.gifts.length);
   }
 
-  renderShelf(animate = false) {
+  renderShelf() {
     const track = view('giftTrack');
     const count = this.cardsPerPage();
-    if (this.shelfPage >= this.gifts.length) this.shelfPage = 0;
-    view('giftPage').textContent = this.gifts.length > count ? `${this.shelfPage + 1}/${this.gifts.length}` : '';
     if (!count) {
       track.replaceChildren(item('div', 'No gifts', 'shelf-empty'));
       return;
@@ -86,8 +79,8 @@ class BroadcastArena extends TerritoryArenaGame {
     const makeCard = (gift) => {
       const effect = this.getEffectMeta(gift.effect);
       const card = item('article', undefined, 'gift-card');
-      const label = GIFT_LABELS[gift.effect] || 'Gift';
-      card.title = `${gift.name} · ${label}`;
+      const label = effect.short;
+      card.title = `${gift.name} · ${effect.description}`;
       card.setAttribute('aria-label', card.title);
       card.style.setProperty('--gift-color', /^#[\da-f]{6}$/i.test(effect.accent) ? effect.accent : '#c7b5ff');
       const text = item('div', undefined, 'gift-text');
@@ -100,25 +93,15 @@ class BroadcastArena extends TerritoryArenaGame {
       card.append(giftArt(gift, effect), text);
       return card;
     };
-    if (animate && track.children.length === count && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const step = count > 1
-        ? track.children[1].offsetTop - track.children[0].offsetTop
-        : track.children[0].offsetHeight + (parseFloat(getComputedStyle(track).rowGap) || 0);
-      track.getAnimations().forEach((animation) => animation.cancel());
-      track.lastElementChild.remove();
-      track.prepend(makeCard(this.gifts[this.shelfPage]));
-      track.animate([{ transform: `translateY(-${step}px)` }, { transform: 'translateY(0)' }], { duration: 410, easing: 'cubic-bezier(.22,.61,.36,1)' });
-    } else {
-      track.replaceChildren(...Array.from({ length: count }, (_, index) => makeCard(this.gifts[(this.shelfPage + index) % this.gifts.length])));
-    }
+    track.replaceChildren(...this.gifts.slice(0, count).map(makeCard));
   }
 
-  prepareField() {
+  prepareField(duration = this.settings.roundSeconds, speed = this.settings.speed) {
     this.cols = this.settings.gridCols;
     this.rows = this.settings.gridRows;
-    this.roundDurationSec = this.settings.roundSeconds;
+    this.roundDurationSec = duration;
     this.timeLeftSec = this.roundDurationSec;
-    this.speedMultiplier = this.settings.speed;
+    this.speedMultiplier = speed;
     this.initGrid();
     this.resizeCanvas();
     this.updateTimerDisplay();
@@ -126,11 +109,19 @@ class BroadcastArena extends TerritoryArenaGame {
 
   startNewRound() {
     clearInterval(this.countdownTimer);
+    const played = new Set([...this.roundPlayers.keys()].map((id) => this.profiles.get(id)?.externalId));
+    const waiting = [...this.nextPlayers.keys()].filter((id) => !played.has(id));
+    this.participants = new Map([...new Set([...waiting,
+      ...[...this.participants.keys()].filter((id) => !played.has(id)), ...this.participants.keys()
+    ])].map((id) => [id, this.participants.get(id) || this.nextPlayers.get(id)]));
     this.roundNumber++;
     this.phase = 'countdown';
     this.readyMs = 5000;
     this.soloOvertime = false;
     this.roundEnded = false;
+    this.winnerDeadline = null;
+    this.winnerReason = null;
+    this.warmup = false;
     if (this.paused) this.pauseStartedAt = performance.now();
     this.currentLeaderId = null;
     this.leaderHoldSec = 0;
@@ -146,9 +137,7 @@ class BroadcastArena extends TerritoryArenaGame {
     this.lastPickupSpawnAt = performance.now();
     view('winnerOverlay').classList.add('hidden');
     view('elimToastLayer').replaceChildren();
-    view('giftAlert').classList.add('hidden');
     this.prepareField();
-    this.participants ||= new Map();
     this.nextPlayers = new Map(this.participants);
     this.readySignature = '';
     this.refreshUI();
@@ -163,11 +152,15 @@ class BroadcastArena extends TerritoryArenaGame {
     for (const user of waiting) {
       if (!this.addViewer(user, { silent: true })) this.queuePlayer(user);
     }
-    this.flushWaitingGifts();
+    if (!this.humanCount()) {
+      this.warmup = true;
+      this.timeLeftSec = WARMUP_SECONDS;
+      for (const user of STARTER_BOTS) this.addViewer({ ...user, name: `${user.name} [BOT]` }, { isBot: true, silent: true });
+      this.updateTimerDisplay();
+    }
     this.flushLikeBonuses();
     this.lastPickupSpawnAt = performance.now();
     this.refreshUI();
-    this.reportState();
   }
 
   renderReady() {
@@ -184,35 +177,54 @@ class BroadcastArena extends TerritoryArenaGame {
     const players = [...this.nextPlayers.values()];
     const shown = players.slice(0, this.settings.maxPlayers);
     const names = shown.slice(0, 6).map((user) => user.name || user.username || 'Viewer');
-    const signature = JSON.stringify([names, shown.length, players.length]);
+    const entry = this.likesEntry() || `Type ${this.settings.joinCommand || '!join'} to play free`;
+    const signature = JSON.stringify([names, shown.length, players.length, entry]);
     if (this.readySignature === signature) return;
     this.readySignature = signature;
     view('readyPlayers').replaceChildren(...names.map((name) => item('li', name)));
     const queue = players.length > shown.length ? ` · ${players.length - shown.length} in queue` : '';
     view('readySummary').textContent = shown.length
       ? `${shown.length} ready${shown.length > 6 ? ` · +${shown.length - 6} more` : ''}${queue}`
-      : 'Type !join or send 200 ❤️ to play';
+      : `Lobby open · ${entry}`;
   }
 
   queuePlayer(user) {
     if (user?.id && !String(user.id).startsWith('bot:')) this.participants.set(user.id, user);
     if (!this.nextPlayers.has(user.id)) this.nextPlayers.set(user.id, user);
     this.renderReady();
+    return [...this.nextPlayers.keys()].indexOf(user.id) + 1;
   }
 
-  join(user) {
+  join(user, viaLikes = false) {
     if (user?.id) this.participants.set(user.id, user);
     const profile = this.getProfileByExternalId(user.id);
+    if (this.isProfileAlive(profile) && !this.roundEnded) return profile;
+    const queue = () => {
+      const alreadyWaiting = this.nextPlayers.has(user.id);
+      const position = this.queuePlayer(user);
+      if (!alreadyWaiting) this.showNotice(`${user.name} · ${viaLikes ? 'Likes accepted · ' : ''}Queue #${position} for the next round`);
+      return null;
+    };
     if (this.phase !== 'active' || this.roundEnded || (profile && this.roundPlayers.has(profile.id))) {
-      if (this.phase !== 'active' || this.roundEnded || !this.isProfileAlive(profile)) this.queuePlayer(user);
-      return;
+      return queue();
     }
-    const joined = this.addViewer(user);
-    if (!joined) { this.queuePlayer(user); return; }
-    if (!this.paused) {
-      this.flushWaitingGifts(user.id);
-      this.awardLikeBalls(joined);
+    if (this.warmup) {
+      this.warmup = false;
+      this.roundPlayers.clear();
+      this.balls = [];
+      this.pickups = [];
+      this.currentLeaderId = null;
+      this.leaderHoldSec = 0;
+      this.prepareField(this.roundDurationSec, this.speedMultiplier);
     }
+    if (this.humanCount() >= this.settings.maxPlayers) return queue();
+    const joined = this.addViewer(user, { silent: true });
+    if (!joined) return queue();
+    this.nextPlayers.delete(user.id);
+    this.sound.join();
+    this.showNotice(`${joined.name} · ${viaLikes ? 'You joined with likes' : 'You joined'}`, joined.color);
+    if (!this.paused) this.awardLikeBalls(joined);
+    return joined;
   }
 
   handleLike(user, count) {
@@ -228,9 +240,9 @@ class BroadcastArena extends TerritoryArenaGame {
     const eliminatedThisRound = inThisRound && !this.roundPlayers.get(profile.id).alive;
 
     // Auto-join via likes if the viewer is not in this round yet (never rejoin if eliminated!)
-    if (!inThisRound && nextCredits >= threshold) {
+    if (!inThisRound && !this.participants.has(user.id) && nextCredits >= threshold) {
       this.likeCredits.set(user.id, nextCredits - threshold);
-      this.join(user);
+      this.join(user, true);
       return;
     }
 
@@ -245,7 +257,7 @@ class BroadcastArena extends TerritoryArenaGame {
     const credits = this.likeCredits.get(profile.externalId) || 0;
     const balls = Math.min(5, Math.floor(credits / threshold));
     if (!balls) return;
-    const added = this.effectBall(profile, balls, LIKE_BALL_TTL_MS);
+    const added = this.effectBall(profile, balls, LIKE_BALL_TTL_MS, true);
     if (!added) return;
     this.likeCredits.set(profile.externalId, credits - added * threshold);
   }
@@ -254,66 +266,35 @@ class BroadcastArena extends TerritoryArenaGame {
     for (const player of this.getAlivePlayers()) this.awardLikeBalls(this.profiles.get(player.id));
   }
 
-  resolveGift(event) {
-    const { gift, user } = event;
+  deliverGift({ event: { gift, user }, total, applied }, budget) {
+    const wait = (reason) => ({ amount: 0, reason });
+    if (this.paused) return wait('Paused');
+    if (this.phase !== 'active' || this.roundEnded) {
+      if (this.settings.giftAutoJoin) this.queuePlayer(user);
+      return wait('Waiting for round start');
+    }
     const profile = this.getProfileByExternalId(user.id);
-    if (this.phase !== 'active' || this.roundEnded || this.paused) return false;
-    const count = Math.max(1, Math.min(50, Number(event.count) || 1));
-    if (gift.effect === 'steal') {
-      if (!this.effectSteal(profile, count)) return false;
-    } else {
-      if (!this.isProfileAlive(profile)) return false;
-      if (gift.effect === 'ball') {
-        if (!this.effectBall(profile, count)) return false;
-      } else if (!this.applyEffect(gift.effect, profile, count)) return false;
-    }
-    this.showGiftAlert(gift, user, this.getEffectMeta(gift.effect), count);
-    this.awardLikeBalls(profile);
-    return true;
-  }
-
-  receiveGift(event) {
-    const { gift, user } = event;
-    const profile = this.getOrCreateProfile({ name: user.name, externalId: user.id, avatarUrl: user.avatar });
-    const coins = Math.max(0, Number(gift.coins) || 0) * Math.max(1, Number(event.count) || 1);
-    if (event.source === 'demo') profile.demoDonations = (profile.demoDonations || 0) + coins;
-    else profile.donations += coins;
-    if (!gift.enabled || !gift.effect) return;
-    const inThisRound = Boolean(profile && this.roundPlayers.has(profile.id));
-    let alive = this.isProfileAlive(profile);
-    // If viewer is not in this round yet (and was NOT eliminated in this round), auto-join them immediately!
-    if (!inThisRound && this.phase === 'active' && !this.roundEnded && !this.paused && this.settings.giftAutoJoin) {
-      const joined = this.addViewer(user, { source: 'gift' });
-      if (joined) alive = this.isProfileAlive(joined);
-    }
-    if (!alive && !this.settings.giftAutoJoin && gift.effect !== 'steal') {
-      this.showGiftAlert(gift, user, this.getEffectMeta(gift.effect), event.count, 'Type !join first');
-      return;
-    }
-    if (user?.id && !String(user.id).startsWith('bot:') && (this.settings.giftAutoJoin || gift.effect === 'steal')) {
-      this.participants.set(user.id, user);
-    }
-    if (this.resolveGift(event)) return;
-    const canResume = this.phase === 'active' && !this.roundEnded && this.paused &&
-      (alive || gift.effect === 'steal');
-    if (this.waitingGifts.length >= 200) this.waitingGifts.shift();
-    this.waitingGifts.push({ ...event, playableRound: canResume ? this.roundNumber : this.roundNumber + (this.phase === 'countdown' ? 0 : 1) });
-    if (!canResume && (this.settings.giftAutoJoin || gift.effect === 'steal')) this.queuePlayer(user);
-    const pending = canResume ? 'Saved until resume' : this.phase === 'countdown' ? 'Saved for round start' : 'Saved for the next round';
-    this.showGiftAlert(gift, user, this.getEffectMeta(gift.effect), event.count, pending);
-  }
-
-  flushWaitingGifts(userId) {
-    this.waitingGifts = this.waitingGifts.filter((event) => {
-      if (userId && event.user.id !== userId) return true;
-      if (event.playableRound > this.roundNumber) return true;
-      if (this.resolveGift(event)) return false;
-      if (this.settings.giftAutoJoin) {
-        this.queuePlayer(event.user);
-        event.playableRound = this.roundNumber + 1;
+    let player = profile;
+    if (!this.isProfileAlive(profile)) {
+      if (!this.settings.giftAutoJoin && !this.participants.has(user.id)) return wait(this.likesEntry() || `Type ${this.settings.joinCommand || '!join'} to enter`);
+      if (profile && this.roundPlayers.has(profile.id)) {
+        this.queuePlayer(user);
+        return wait('Player out; waiting for the next round');
       }
-      return true;
-    });
+      if (!this.nextPlayers.has(user.id) || this.warmup || this.humanCount() < this.settings.maxPlayers) player = this.join(user);
+      if (!this.isProfileAlive(player)) return wait(`Waiting for a player slot · queue #${this.queuePlayer(user)}`);
+    }
+    const limit = Math.min(total - applied, budget);
+    let amount = 0;
+    const balls = ['ball', 'multiball', 'mega'].includes(gift.effect);
+    if (gift.effect === 'ball' || gift.effect === 'multiball') {
+      amount = this.effectBall(player, limit);
+    } else {
+      const attempts = gift.effect === 'mega' ? limit : Math.min(limit, 2);
+      while (amount < attempts && !this.roundEnded && this.isProfileAlive(player) && this.applyEffect(gift.effect, player, 1)) amount++;
+    }
+    return { amount, reason: applied + amount === total ? 'Delivered' : amount === limit
+      ? 'More delivery pending' : balls ? 'Waiting for ball capacity' : 'Waiting for a target, cells or effect capacity' };
   }
 
   setPaused(paused, flush = true) {
@@ -321,42 +302,38 @@ class BroadcastArena extends TerritoryArenaGame {
     const now = performance.now();
     if (paused) this.pauseStartedAt = now;
     else {
-      const duration = now - (this.pauseStartedAt || now);
+      const duration = now - (this.pauseStartedAt ?? now);
       for (const ball of this.balls) if (ball.expiresAt !== null) ball.expiresAt += duration;
       for (const player of this.roundPlayers.values()) {
         for (const key of ['speedBoostUntil', 'frozenUntil', 'shieldUntil']) {
           if (player[key] > this.pauseStartedAt) player[key] += duration;
         }
       }
+      if (this.winnerDeadline) this.winnerDeadline += Date.now() - this.pauseWallAt;
     }
     this.paused = paused;
-    if (!paused && flush && this.phase === 'active' && !this.roundEnded) {
-      this.flushWaitingGifts();
-      this.flushLikeBonuses();
-    }
+    if (paused) this.pauseWallAt = Date.now();
+    if (!paused && flush && this.phase === 'active' && !this.roundEnded) this.flushLikeBonuses();
   }
 
   resetAll() {
     this.setPaused(false, false);
     this.nextPlayers.clear();
     this.participants.clear();
-    this.waitingGifts = [];
     this.likeCredits.clear();
     this.profiles.clear();
     this.roundNumber = 0;
     this.lastWinnerId = null;
+    this.winnerToShow = null;
     this.colorIndex = 0;
     this.nextPlayerId = 1;
     view('elimToastLayer').replaceChildren();
-    view('giftAlert').classList.add('hidden');
-    this.showPoll('pollHide', {});
-    try { window.localStorage?.removeItem(SNAPSHOT_STORAGE_KEY); } catch {}
     this.startNewRound();
   }
 
   serializeSnapshot() {
     if (!this.phase) return null;
-    const now = performance.now();
+    const now = this.paused ? this.pauseStartedAt : performance.now();
     return {
       v: 1,
       roundNumber: this.roundNumber,
@@ -364,7 +341,10 @@ class BroadcastArena extends TerritoryArenaGame {
       readyMs: this.readyMs,
       timeLeftSec: this.timeLeftSec,
       roundDurationSec: this.roundDurationSec,
-      soloOvertime: this.soloOvertime,
+      speedMultiplier: this.speedMultiplier,
+      warmup: this.warmup,
+      winnerReason: this.winnerReason,
+      winnerDeadline: this.winnerDeadline ? this.winnerDeadline + (this.paused ? Date.now() - this.pauseWallAt : 0) : null,
       roundEnded: this.roundEnded,
       paused: this.paused,
       cols: this.cols,
@@ -392,7 +372,7 @@ class BroadcastArena extends TerritoryArenaGame {
         vx: b.vx / (this.cellSize || 1),
         vy: b.vy / (this.cellSize || 1),
         isBig: Boolean(b.isBig),
-        expiresRem: b.expiresAt !== null ? Math.max(500, b.expiresAt - now) : null
+        expiresRem: b.expiresAt !== null ? Math.max(0, b.expiresAt - now) : null
       })),
       participants: [...(this.participants?.entries() || [])],
       nextPlayers: [...(this.nextPlayers?.entries() || [])],
@@ -405,14 +385,20 @@ class BroadcastArena extends TerritoryArenaGame {
     const now = performance.now();
     this.cols = snap.cols;
     this.rows = snap.rows;
+    this.speedMultiplier = snap.speedMultiplier || this.settings.speed;
     this.roundNumber = Number(snap.roundNumber) || 1;
     this.phase = snap.phase || 'active';
     this.readyMs = Number(snap.readyMs) || 0;
     this.roundDurationSec = Number(snap.roundDurationSec) || this.settings.roundSeconds;
     this.timeLeftSec = Number.isFinite(snap.timeLeftSec) ? snap.timeLeftSec : this.roundDurationSec;
-    this.soloOvertime = Boolean(snap.soloOvertime);
+    this.soloOvertime = false;
+    this.warmup = Boolean(snap.warmup);
     this.roundEnded = Boolean(snap.roundEnded);
     this.paused = Boolean(snap.paused);
+    this.pauseStartedAt = now;
+    this.pauseWallAt = Date.now();
+    this.winnerReason = snap.winnerReason || 'Round winner';
+    this.winnerDeadline = snap.winnerDeadline ? snap.winnerDeadline + (this.paused ? Math.max(0, Date.now() - (snap.savedAt || Date.now())) : 0) : Date.now();
     this.nextPlayerId = Number(snap.nextPlayerId) || 1;
     this.colorIndex = Number(snap.colorIndex) || 0;
     this.lastWinnerId = snap.lastWinnerId ?? null;
@@ -458,28 +444,27 @@ class BroadcastArena extends TerritoryArenaGame {
     this.nextPlayers = new Map(snap.nextPlayers || []);
     this.likeCredits = new Map(snap.likeCredits || []);
     view('readyOverlay').classList.toggle('hidden', this.phase !== 'countdown');
-    view('winnerOverlay').classList.toggle('hidden', !this.roundEnded);
+    const winner = this.roundEnded && this.profiles.get(this.lastWinnerId);
+    if (winner && this.winnerDeadline > Date.now()) {
+      this.renderWinner(winner, this.winnerReason);
+      this.updateWinnerCountdown();
+    } else if (this.roundEnded) this.startNewRound();
+    else view('winnerOverlay').classList.add('hidden');
     this.updateTimerDisplay();
     this.refreshUI();
     return true;
   }
 
-  saveLocalSnapshot() {
-    try {
-      const snap = this.serializeSnapshot();
-      if (snap) window.localStorage?.setItem(SNAPSHOT_STORAGE_KEY, JSON.stringify(snap));
-    } catch {}
+  presentWinner(profile, reason) {
+    this.winnerReason = this.warmup ? 'Bot warm-up complete' : reason;
+    this.winnerDeadline = Date.now() + this.settings.autoNextRoundSec * 1000;
+    this.winnerToShow = profile.id;
   }
 
-  tryRestoreLocalSnapshot() {
-    try {
-      const raw = window.localStorage?.getItem(SNAPSHOT_STORAGE_KEY);
-      if (!raw) return false;
-      const snap = JSON.parse(raw);
-      return this.restoreSnapshot(snap);
-    } catch {
-      return false;
-    }
+  updateWinnerCountdown() {
+    const remaining = this.winnerDeadline - (this.paused ? this.pauseWallAt : Date.now());
+    view('winnerCountdown').textContent = this.paused ? 'Next round paused' : `Next round in ${Math.max(0, Math.ceil(remaining / 1000))}s`;
+    if (!this.paused && remaining <= 0) this.startNewRound();
   }
 
   handleEvent(event) {
@@ -487,26 +472,9 @@ class BroadcastArena extends TerritoryArenaGame {
     if (event.type === 'viewers') { this.setViewerCount(event.count); return; }
     if (event.type === 'liveStatus' && !event.live) this.setViewerCount(0);
     if (!event.user?.id || event.user.id === 'guest') return;
-    const join = event.type === 'chat' && event.text.trim().toLowerCase() === this.settings.joinCommand;
+    const join = event.type === 'chat' && event.join === true;
     if (join) this.join(event.user);
     if (event.type === 'like') this.handleLike(event.user, event.count);
-    if (event.type === 'gift' && event.final && event.gift) this.receiveGift(event);
-  }
-
-  showPoll(command, payload) {
-    const banner = view('pollBanner');
-    clearTimeout(this.pollTimer);
-    if (command === 'pollHide') { banner.classList.add('hidden'); return; }
-    if (command === 'pollResult') {
-      banner.replaceChildren(item('strong', `Next round: ${String(payload.labelEn || 'Preset selected').slice(0, 80)}`));
-      this.pollTimer = setTimeout(() => banner.classList.add('hidden'), 5500);
-    } else {
-      banner.replaceChildren(item('strong', 'Vote on TikTok'));
-      for (const option of (Array.isArray(payload.options) ? payload.options : []).slice(0, 5)) {
-        if (option?.labelEn) banner.append(item('p', option.labelEn.slice(0, 80)));
-      }
-    }
-    banner.classList.remove('hidden');
   }
 
   handleCommand(command, payload = {}) {
@@ -517,10 +485,9 @@ class BroadcastArena extends TerritoryArenaGame {
     if (command === 'reset') this.resetAll();
     if (command === 'pause') this.setPaused(typeof payload.paused === 'boolean' ? payload.paused : !this.paused);
     if (command === 'start') this.setPaused(false);
-    if (['pollShow', 'pollHide', 'pollResult'].includes(command)) this.showPoll(command, payload);
     if (command === 'sound') this.sound.enabled = payload.enabled === true;
     if (command === 'showHint' || command === 'hideHint') view('joinHint').hidden = command === 'hideHint';
-    if (command === 'grantEffect' && this.phase === 'active' && !this.roundEnded) {
+    if (command === 'grantEffect' && this.phase === 'active' && !this.roundEnded && !this.paused) {
       const profile = this.profiles.get(Number(payload.playerId));
       if (profile && this.isProfileAlive(profile)) {
         this.applyEffect(payload.effect || 'ball', profile, Number(payload.count) || 1);
@@ -530,7 +497,6 @@ class BroadcastArena extends TerritoryArenaGame {
     if (command === 'removePlayer') {
       this.removePlayerFromArena(Number(payload.playerId));
     }
-    this.reportState();
   }
 
   removePlayerFromArena(playerId) {
@@ -553,21 +519,33 @@ class BroadcastArena extends TerritoryArenaGame {
       this.leaderHoldSec = 0;
       this.crownPos = null;
     }
-    this.saveLocalSnapshot();
     this.refreshUI();
   }
 
-  showGiftAlert(gift, user, effect, count, pending = '') {
+  showGiftAlert({ gift, user, count }) {
     if (this.settings.giftAlerts === false) return;
     const banner = view('giftAlert');
     const text = item('div');
-    const label = GIFT_LABELS[gift.effect] || 'Gift';
-    text.append(item('strong', `${user.name || 'Viewer'} · ${label} ×${count}`), item('small', pending || gift.name));
-    banner.replaceChildren(giftArt(gift, effect), text);
+    text.append(item('strong', `${gift.name} ×${number.format(count)}`), item('small', user.name || 'Viewer'));
+    banner.replaceChildren(giftArt(gift, this.getEffectMeta(gift.effect)), text);
     banner.classList.remove('hidden');
     clearTimeout(this.giftTimer);
-    this.giftTimer = setTimeout(() => banner.classList.add('hidden'), 3400);
+    this.nextGiftNoticeAt = performance.now() + GIFT_NOTICE_MS;
+    this.giftTimer = setTimeout(() => banner.classList.add('hidden'), GIFT_NOTICE_MS);
   }
+
+  showNotice(text, color) {
+    if (this.staging) return;
+    const toast = view('playNotice');
+    toast.textContent = text;
+    toast.style.setProperty('--notice-color', color || '#fff');
+    toast.classList.remove('hidden');
+    clearTimeout(this.noticeTimer);
+    this.noticeTimer = setTimeout(() => toast.classList.add('hidden'), 3200);
+  }
+
+  showEventToast() {}
+  addFloatingText() {}
 
   addFeed() {}
   updateLikeLadder() {}
@@ -576,31 +554,10 @@ class BroadcastArena extends TerritoryArenaGame {
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) super.triggerShake(duration, intensity);
   }
 
-  addChatMessage(type, author, color, text) {
-    if (type === 'elim') this.showEventToast(null, `${author} is out`, 'elim');
-  }
-
-  getRankEntries(index) {
-    if (!index) {
-      return this.getAlivePlayers().map((player) => ({ profile: this.profiles.get(player.id), value: player.cells }));
-    }
-    return [...this.profiles.values()].filter((profile) => !profile.isBot).map((profile) => ({
-      profile,
-      value: index === 1 ? profile.donations + (live ? 0 : profile.demoDonations || 0) : profile.wins
-    })).filter((entry) => entry.value > 0);
-  }
+  addChatMessage() {}
 
   renderPodium() {
-    let idx = this.rankIndex || 0;
-    let ranked = this.getRankEntries(idx);
-    // Skip empty Wins / Top gifters tabs so active Territory leaders stay visible
-    if (idx !== 0 && ranked.length === 0) {
-      idx = 0;
-      this.rankIndex = 0;
-      ranked = this.getRankEntries(0);
-    }
-    const ranks = RANKS[idx];
-    view('rankTitle').textContent = ranks.title;
+    const ranked = this.getAlivePlayers().map((player) => ({ profile: this.profiles.get(player.id), value: player.cells }));
     ranked.sort((a, b) => b.value - a.value || a.profile.id - b.profile.id);
     const emptyNames = ['Open', '—', '—'];
     [1, 2, 3].forEach((slot, index) => {
@@ -619,14 +576,17 @@ class BroadcastArena extends TerritoryArenaGame {
           avatar.append(img);
         }
       }
-      view(`name${slot}`).textContent = profile?.name || emptyNames[idx];
-      view(`stat${slot}`).textContent = player ? player.value.toLocaleString('en-US') : '';
+      const name = view(`name${slot}`);
+      name.textContent = profile?.name || emptyNames[index];
+      name.title = profile?.name || '';
+      view(`stat${slot}`).textContent = player ? `${number.format(player.value)} cells` : '';
     });
   }
 
   refreshUI() {
     const alive = this.getAlivePlayers().length;
     view('aliveCount').textContent = alive;
+    view('roundFormat').textContent = this.warmup ? 'Bot warm-up' : this.roundEnded ? 'Results' : this.phase === 'countdown' ? 'Lobby' : 'Time left';
     view('pauseLabel').classList.toggle('hidden', !this.paused);
     view('arenaHint').classList.toggle('hidden', alive > 0 || this.roundEnded || this.phase === 'countdown');
     this.renderPodium();
@@ -634,48 +594,113 @@ class BroadcastArena extends TerritoryArenaGame {
 
   renderTerritoryBar() {}
 
-  async reportState() {
-    if (!this.connected || this.reporting || (typeof document !== 'undefined' && document.hidden)) return;
-    this.reporting = true;
-    const now = performance.now();
-    const includeSnapshot = !this._lastSnapSentAt || now - this._lastSnapSentAt > 2000;
-    const snapshot = includeSnapshot ? this.serializeSnapshot() : undefined;
-    if (includeSnapshot && snapshot) {
-      this._lastSnapSentAt = now;
-      this.saveLocalSnapshot();
-    }
+  stateForPanel() {
+    return {
+      warmup: this.warmup,
+      timeLeftSec: Math.ceil(this.phase === 'countdown' ? this.readyMs / 1000 : this.timeLeftSec),
+      phase: this.roundEnded ? 'ended' : this.phase, queueLength: this.nextPlayers.size,
+      queue: [...this.nextPlayers.values()].slice(0, 30).map(({ name }) => name),
+      paused: this.paused, roundEnded: this.roundEnded, aliveCount: this.getAlivePlayers().length,
+      players: this.getAlivePlayers().sort((a, b) => b.cells - a.cells).map((rp) => {
+        const p = this.profiles.get(rp.id);
+        return { id: rp.id, name: p?.name || 'Player', color: p?.color || '#888', cells: rp.cells, balls: rp.ballCount, isBot: Boolean(p?.isBot) };
+      })
+    };
+  }
+
+  stageGifts(batch) {
+    let budget = BALLS_PER_PLAYER - 1;
+    const changes = [];
+    const enabled = this.sound.enabled;
+    this.sound.enabled = false;
+    this.staging = true;
     try {
-      await fetch('/api/game-state', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          state: {
-            roundNumber: this.roundNumber, timeLeftSec: Math.ceil((this.phase === 'countdown' ? this.readyMs / 1000 : this.timeLeftSec)),
-            phase: this.roundEnded ? 'ended' : this.phase, queueLength: this.nextPlayers.size,
-            paused: this.paused, roundEnded: this.roundEnded, aliveCount: this.getAlivePlayers().length,
-            players: this.getAlivePlayers()
-              .sort((a, b) => b.cells - a.cells)
-              .map((rp) => {
-                const p = this.profiles.get(rp.id);
-                return { id: rp.id, name: p?.name || 'Player', color: p?.color || '#888', cells: rp.cells, balls: rp.ballCount, isBot: Boolean(p?.isBot) };
-              })
-          },
-          snapshot
-        }), signal: AbortSignal.timeout(4000)
+      for (const row of batch) {
+        if (budget <= 0) break;
+        const change = this.deliverGift(row, budget);
+        budget -= change.amount;
+        if (change.amount || row.status === 'Received' || change.reason !== row.reason) changes.push({ row, ...change });
+      }
+    } finally {
+      this.staging = false;
+      this.sound.enabled = enabled;
+    }
+    return changes;
+  }
+
+  async sync() {
+    if (this.reporting || this.retryAt > performance.now()) return;
+    this.reporting = true;
+    const claiming = !this.token;
+    try {
+      if (!this.token) {
+        const claim = await overlayRequest('/api/overlay/claim', { owner: this.owner, protocol: OVERLAY_PROTOCOL });
+        if (claim.overlayProtocol !== OVERLAY_PROTOCOL) throw Object.assign(new Error(RESTART_REQUIRED), { status: 404 });
+        this.token = claim.token;
+        this.pending = claim.pending;
+        this.commands = claim.commands;
+        this.giftNotice = claim.notice;
+        this.setEffects(claim.effects);
+        this.configRevision = undefined;
+        this.applyConfig(claim.config);
+        this.setViewerCount(claim.viewers);
+        this.winnerToShow = null;
+        if (!this.restoreSnapshot(claim.snapshot)) this.resetAll();
+      }
+      for (const input of this.inputs.splice(0)) input();
+      for (const entry of this.commands) this.handleCommand(entry.command, entry.payload);
+      const changes = this.stageGifts(this.pending);
+      const notice = (!this.nextGiftNoticeAt || performance.now() >= this.nextGiftNoticeAt) ? this.giftNotice : null;
+      const result = await overlayRequest('/api/game-state', {
+        token: this.token, snapshot: this.serializeSnapshot(), state: this.stateForPanel(),
+        configRevision: this.configRevision, commandIds: this.commands.map(({ id }) => id),
+        noticeId: notice?.id ?? null,
+        updates: changes.map(({ row, amount, reason }) => ({ id: row.id, amount, reason }))
       });
-    } catch {} finally { this.reporting = false; }
+      this.pending = result.pending;
+      this.commands = result.commands;
+      this.giftNotice = result.notice;
+      if (result.config) this.applyConfig(result.config);
+      if (notice) this.showGiftAlert(notice.event);
+      if (this.winnerToShow) {
+        this.renderWinner(this.profiles.get(this.winnerToShow), this.winnerReason);
+        this.updateWinnerCountdown();
+        this.winnerToShow = null;
+      }
+      this.syncWarning = '';
+      connectionLabel();
+    } catch (error) {
+      this.token = null;
+      this.winnerToShow = null;
+      this.syncWarning = error.status === 404 ? RESTART_REQUIRED
+        : error.status === 426 ? 'Refresh this page to use the updated Arena server.'
+        : error.status === 409 && claiming ? 'Another overlay controls this session'
+        : error.status >= 500 ? 'Local server error. Gift delivery is waiting for the next successful save.'
+        : 'Reconnecting to local server';
+      this.retryAt = performance.now() + (error.status === 404 ? 2000 : 500);
+      connectionLabel();
+    } finally {
+      this.reporting = false;
+    }
   }
 
   loop(now) {
     const elapsed = Math.max(0, now - this.lastTime);
     const dt = Math.min(0.05, elapsed / 1000);
     this.lastTime = now;
+    requestAnimationFrame((time) => this.loop(time));
+    if (!this.token || this.reporting) return;
+    if (this.roundEnded) {
+      this.updateEffects(dt);
+      if (!this.winnerToShow) this.updateWinnerCountdown();
+    } else
     if (this.phase === 'countdown' && !this.paused) {
       this.readyMs = Math.max(0, this.readyMs - elapsed);
       if (!this.readyMs) this.launchRound();
       else this.renderReady();
     } else if (this.phase === 'active') {
       this.updatePhysics(dt, now, elapsed / 1000);
-      if (!this.roundEnded && this.roundPlayers.size > 0 && !this.getAlivePlayers().length) this.startNewRound();
+      if (!this.roundEnded && !this.paused && !this.getAlivePlayers().length) this.startNewRound();
       if (!this.paused && !this.roundEnded && now - (this.lastRewardsCheck || 0) > 750) {
         this.lastRewardsCheck = now;
         this.flushLikeBonuses();
@@ -684,17 +709,9 @@ class BroadcastArena extends TerritoryArenaGame {
     this.render(now);
     if (now - this._lastUiSync > 250) {
       this._lastUiSync = now;
-      if (!this.rankDeadline || now >= this.rankDeadline) {
-        this.rankIndex = this.rankIndex === undefined ? 0 : (this.rankIndex + 1) % RANKS.length;
-        this.rankDeadline = now + RANKS[this.rankIndex].interval;
-      }
       this.refreshUI();
     }
-    if (now - this._lastSnapshotAt > 1000) {
-      this._lastSnapshotAt = now;
-      this.reportState();
-    }
-    requestAnimationFrame((time) => this.loop(time));
+    if (this.winnerToShow) this.sync();
   }
 }
 
@@ -710,14 +727,23 @@ const game = new BroadcastArena();
 game.roundNumber = 0;
 game.nextPlayers = new Map();
 game.participants = new Map();
-game.waitingGifts = [];
+game.owner = crypto.randomUUID();
+game.inputs = [];
 window.addEventListener('pointerdown', () => { if (game.sound.enabled) game.sound.ensureCtx(); });
-window.addEventListener('beforeunload', () => game.saveLocalSnapshot());
+window.addEventListener('pagehide', () => {
+  if (game.token) navigator.sendBeacon('/api/overlay/release', new Blob([JSON.stringify({ token: game.token })], { type: 'application/json' }));
+  game.token = null;
+});
 const events = new EventSource('/api/events');
 let desktop = false;
 let live = false;
 function connectionLabel() {
-  view('linkStatus').textContent = !game.connected ? 'Reconnecting' : live ? 'Live' : desktop ? 'Waiting for LIVE' : 'Demo';
+  const error = game.syncWarning || '';
+  const status = error || (!game.token ? 'Connecting to arena' : !game.connected ? 'Event feed reconnecting' : live ? 'LIVE input' : desktop ? 'Waiting for LIVE events' : 'Local demo');
+  view('linkStatus').textContent = status;
+  view('livePill').textContent = live && game.connected ? 'LIVE' : 'ARENA';
+  view('controlWarning').textContent = error;
+  view('controlWarning').classList.toggle('hidden', !error);
 }
 events.addEventListener('error', () => { game.connected = false; connectionLabel(); });
 events.addEventListener('message', ({ data }) => {
@@ -725,15 +751,13 @@ events.addEventListener('message', ({ data }) => {
   switch (message.type) {
     case 'hello':
       game.connected = true;
-      game.setEffects(message.effects);
-      if (!game.phase && message.gameSnapshot) game.restoreSnapshot(message.gameSnapshot);
-      game.applyConfig(message.config);
+      if (game.token) game.inputs.push(() => game.applyConfig(message.config));
       game.setViewerCount(message.stats?.viewers);
       desktop = message.tikfinity?.state === 'connected';
+      live = desktop && message.liveInput?.live === true;
       connectionLabel();
-      game.reportState();
       break;
-    case 'config': game.applyConfig(message.config); break;
+    case 'config': if (game.token) game.inputs.push(() => game.applyConfig(message.config)); break;
     case 'status':
       desktop = message.tikfinity?.state === 'connected';
       if (!desktop) live = false;
@@ -741,11 +765,12 @@ events.addEventListener('message', ({ data }) => {
       break;
     case 'tiktok':
       if (message.event?.source === 'tikfinity') {
-        live = message.event.type === 'liveStatus' ? message.event.live : true;
+        if (message.event.type === 'liveStatus') live = message.event.live;
         connectionLabel();
       }
-      game.handleEvent(message.event);
+      if (game.token && message.event?.type !== 'gift') game.inputs.push(() => game.handleEvent(message.event));
       break;
-    case 'command': game.handleCommand(message.command, message.payload); break;
   }
 });
+setInterval(() => game.sync(), 500);
+game.sync();

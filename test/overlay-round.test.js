@@ -4,9 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { Script, createContext, runInContext } = require('node:vm');
+const { ArenaRuntime } = require('../server/runtime');
+const effects = require('../shared/effects.json');
 
 const scripts = ['game-engine.js', 'overlay.js'].map((filename) =>
-  new Script(readFileSync(require.resolve(`../public/js/${filename}`), 'utf8'), { filename })
+  new Script(readFileSync(require.resolve(`../public/js/${filename}`), 'utf8').split('\nfunction fit() {')[0], { filename })
 );
 const viewer = { id: 'mila', name: 'Mila' };
 const botNames = ['Pip', 'Dot', 'Zig'];
@@ -21,13 +23,17 @@ class Element {
   style = { setProperty: noop };
   classList = { add: noop, remove: noop, toggle: noop };
   addEventListener = noop;
+  setAttribute = noop;
 
   get firstElementChild() { return this.children[0]; }
   set innerHTML(_) { this.replaceChildren(); }
 
   append(...children) {
-    for (const child of children) child.parent = this;
-    this.children.push(...children);
+    for (const child of children) {
+      if (typeof child === 'string') continue;
+      child.parent = this;
+      this.children.push(child);
+    }
   }
 
   appendChild(child) { this.append(child); }
@@ -59,7 +65,8 @@ function loadOverlay() {
   const context = createContext({
     document: { documentElement: new Element(), createElement: () => new Element(), getElementById: element },
     window: { addEventListener: noop },
-    Image: class {},
+    Image: class { addEventListener = noop; },
+    Date: class extends Date { static now() { return 100000 + now; } },
     EventSource: EventTarget,
     fetch: async () => {},
     AbortSignal: { timeout: noop },
@@ -70,28 +77,51 @@ function loadOverlay() {
   });
   runInContext('Math.random = () => 0.5', context);
   for (const script of scripts) script.runInContext(context);
-  const { game, events } = runInContext('({ game, events })', context);
-  const send = (message) => events.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
-  const event = (type, user, fields) => send({ type: 'tiktok', event: { type, user, ...fields } });
-  send({ type: 'hello', config: {
-    settings: { roundSeconds: 30, gridCols: 14, gridRows: 18, likesToJoin: 200, showcaseRotateSec: 8, sound: false },
+  const game = runInContext('new BroadcastArena()', context);
+  game.token = 'test';
+  game.pending = [];
+  game.roundNumber = 0;
+  game.nextPlayers = new Map();
+  game.participants = new Map();
+  game.setEffects(effects);
+  game.applyConfig({
+    settings: { roundSeconds: 90, gridCols: 27, gridRows: 40, likesToJoin: 200, autoNextRoundSec: 10, sound: false, speed: 1 },
     gifts: []
-  } });
+  });
+  game.startNewRound();
+  game.sync = () => {
+    if (game.winnerToShow) {
+      game.renderWinner(game.profiles.get(game.winnerToShow), game.winnerReason);
+      game.updateWinnerCountdown();
+      game.winnerToShow = null;
+    }
+  };
+  const runtime = new ArenaRuntime(':memory:');
+  function flushGifts() {
+    const pending = runtime.pending(0);
+    const changes = game.stageGifts(pending);
+    runtime.commit(game.serializeSnapshot(), changes.map(({ row, amount, reason }) => ({ id: row.id, amount, reason })),
+      new Map(pending.map((row) => [row.id, row.applied])));
+  }
 
   return {
-    game, element,
+    game, element, runtime, flushGifts,
     advance(ms) {
       now += ms;
       const callback = frame;
       frame = undefined;
       callback(now);
+      flushGifts();
     },
-    join: (user = viewer) => event('chat', user, { text: '!join' }),
-    like: (count) => event('like', viewer, { count }),
-    gift: (effect = 'ball', user = viewer) => event('gift', user, {
-      count: 1, final: true, gift: { name: effect, coins: 1, enabled: true, effect }
-    }),
-    nextRound: () => send({ type: 'command', command: 'newRound' })
+    join: (user = viewer) => game.handleEvent({ type: 'chat', user, text: '!join', join: true }),
+    like: (count) => game.handleEvent({ type: 'like', user: viewer, count }),
+    gift(effect = 'ball', user = viewer, count = 1) {
+      const meta = effects.find(({ id }) => id === effect);
+      runtime.receive({ count, user, gift: { name: effect, coins: 1, enabled: !!meta, effect } }, null,
+        meta ? count * (meta.perGift || 1) : 0, 'No effect configured');
+      flushGifts();
+    },
+    nextRound: () => game.handleCommand('newRound')
   };
 }
 
@@ -129,14 +159,20 @@ function stealScenario() {
   return { ...overlay, target, targetCells: cellsOf(game, target.id) };
 }
 
-test('an empty round launches cleanly with zero bots', () => {
+test('empty lobby launches a labeled bot warm-up; first real viewer takes over immediately', () => {
   const empty = loadOverlay();
   assert.equal(empty.game.phase, 'countdown');
   assert.equal(String(empty.element('readyCount').textContent), '5');
   assert.deepEqual(empty.element('readyPlayers').children, []);
   empty.advance(5000);
   assert.equal(empty.game.phase, 'active');
-  assert.equal(empty.game.getAlivePlayers().length, 0);
+  assert.equal(empty.game.getAlivePlayers().length, botNames.length);
+  assert.equal(empty.game.timeLeftSec, 20);
+  assert.equal(empty.game.getAlivePlayers().every(({ id }) => empty.game.profiles.get(id).name.endsWith('[BOT]')), true);
+  empty.join();
+  assert.equal(empty.game.getAlivePlayers().length, 1);
+  assert.equal(empty.game.timeLeftSec, 90);
+  assert.match(empty.element('playNotice').textContent, /You joined/);
 
   const { game, element, advance, join } = loadOverlay();
   join();
@@ -171,17 +207,16 @@ test('removePlayer command removes a player, their cells, and balls from the are
   assert.equal(game.participants.has(viewer.id), false);
 });
 
-test('a late opponent rejoining solo overtime restores a short timer', () => {
+test('late entry does not reset the clock during a human round', () => {
   const { game, advance, join } = loadOverlay();
   advance(5000);
   join({ id: 'first', name: 'First' });
   const first = game.getProfileByExternalId('first');
   leaveOnly(game, first);
-  game.timeLeftSec = 0;
-  game.soloOvertime = true;
+  game.timeLeftSec = 10;
   game.addViewer({ id: 'late-player', name: 'Late' });
   assert.equal(game.soloOvertime, false);
-  assert.ok(game.timeLeftSec >= 1 && game.timeLeftSec <= 60);
+  assert.equal(game.timeLeftSec, 10);
   assert.equal(game.roundEnded, false);
 });
 
@@ -217,7 +252,31 @@ test('200 likes joins a new viewer into the active round, but eliminated players
   assert.equal(ballsOf(game, player).length, 0);
 });
 
-test('a gift auto-joins a non-eliminated viewer immediately, and win effect ends the round', () => {
+test('a gift waiting for a free entry is delivered exactly once after 200 likes', () => {
+  const { game, gift, like, runtime, advance, element } = loadOverlay();
+  game.settings.giftAutoJoin = false;
+  advance(5000);
+  gift('ball', viewer, 10);
+  like(199);
+  assert.equal(game.getProfileByExternalId(viewer.id), null);
+  assert.equal(runtime.summary().recent[0].status, 'Queued');
+  assert.equal(runtime.summary().applied, 0);
+  like(1);
+  const player = game.getProfileByExternalId(viewer.id);
+  assert.equal(game.isProfileAlive(player), true);
+  assert.match(element('playNotice').textContent, /You joined with likes/);
+  assert.equal(ballsOf(game, player).length, 1);
+  advance(16);
+  assert.equal(ballsOf(game, player).length, 11);
+  assert.equal(runtime.summary().applied, 10);
+  assert.equal(runtime.summary().pending, 0);
+  game.restoreSnapshot(runtime.snapshot());
+  advance(16);
+  assert.equal(ballsOf(game, player).length, 11);
+  assert.equal(runtime.summary().applied, 10);
+});
+
+test('a gift auto-joins a viewer, but legacy instant win is unavailable', () => {
   const { game, advance, gift } = loadOverlay();
   advance(5000);
   gift('ball', viewer);
@@ -227,8 +286,8 @@ test('a gift auto-joins a non-eliminated viewer immediately, and win effect ends
   assert.equal(ballsOf(game, player).length, 2);
 
   gift('win', viewer);
-  assert.equal(game.roundEnded, true);
-  assert.equal(player.wins, 1);
+  assert.equal(game.roundEnded, false);
+  assert.equal(player.wins, 0);
 });
 
 test('an eliminated player’s !join and +1 gift wait until the next launch', () => {
@@ -277,37 +336,38 @@ test('Steal cannot revive a sender when the target has no actual cells on the gr
   assert.equal(ballsOf(game, player).length, 0);
 });
 
-test('Steal revives with the unshielded target’s cells and a permanent ball', () => {
-  const { game, player, target, targetCells, gift } = stealScenario();
+test('Steal waits for a new round if the sender is eliminated, and transfers cells once eligible', () => {
+  const { game, player, target, targetCells, gift, advance } = stealScenario();
   gift('steal');
+  assert.equal(game.isProfileAlive(player), false);
+  assert.equal(ballsOf(game, player).length, 0);
+  assert.deepEqual(cellsOf(game, target.id), targetCells);
+  game.startNewRound();
+  advance(5000);
   assert.equal(game.isProfileAlive(player), true);
-  const lost = targetCells.filter(([r, c]) => game.grid[r][c] !== target.id);
-  assert.ok(lost.length > 0);
-  assert.deepEqual(cellsOf(game, player.id), lost);
+  assert.ok(cellsOf(game, player.id).length > 9);
   const balls = ballsOf(game, player);
   assert.equal(balls.length, 1);
   assert.equal(balls[0].expiresAt, null);
 });
 
-test('a lone player keeps playing at zero and wins only after claiming the full map', () => {
+test('a lone player wins on time and the deadline survives reload without a second win', () => {
   const { game, player, element, advance } = activeOverlay();
   leaveOnly(game, player);
   game.timeLeftSec = 0.01;
   advance(20);
   assert.equal(game.timeLeftSec, 0);
-  assert.equal(game.roundEnded, false);
-
-  const [lastCell, ...others] = cellsOf(game, null);
-  for (const cell of others) game.assignCell(...cell, player.id, game.lastTime, false);
-  const [r, c] = lastCell;
-  const vx = c === 0 ? -1 : 1;
-  const [ball] = ballsOf(game, player);
-  Object.assign(ball, { x: (c + 0.5 - vx) * game.cellSize, y: (r + 0.5) * game.cellSize, vx, vy: 0 });
-  advance(20);
-  assert.equal(game.grid[r][c], player.id);
   assert.equal(game.roundEnded, true);
   assert.equal(game.lastWinnerId, player.id);
-  assert.equal(element('winnerReason').textContent, 'Full map!');
+  assert.equal(element('winnerName').textContent, player.name);
+  assert.equal(element('winnerReason').textContent, 'Most territory');
+  advance(3000);
+  assert.equal(game.restoreSnapshot(game.serializeSnapshot()), true);
+  assert.equal(element('winnerCountdown').textContent, 'Next round in 7s');
+  assert.equal(game.profiles.get(player.id).wins, 1);
+  advance(7000);
+  assert.equal(game.phase, 'countdown');
+  assert.equal(game.roundEnded, false);
 });
 
 test('the timer picks the player with the most cells when multiple players remain', () => {
@@ -320,4 +380,127 @@ test('the timer picks the player with the most cells when multiple players remai
   assert.equal(game.roundEnded, true);
   assert.equal(game.lastWinnerId, player.id);
   assert.equal(element('winnerReason').textContent, 'Most territory');
+});
+
+test('Rose ×1, ×10, 10 singles, ×100 and ×1,000 create real balls and retain all overflow', () => {
+  for (const [batches, expected, pending] of [[[1], 1, 0], [[10], 10, 0], [Array(10).fill(1), 10, 0], [[100], 50, 50], [[1000], 50, 950]]) {
+    const { game, player, gift, runtime, advance } = activeOverlay();
+    for (const count of batches) gift('ball', viewer, count);
+    assert.equal(ballsOf(game, player).length, expected + 1);
+    assert.equal(runtime.summary().applied, expected);
+    assert.equal(runtime.summary().pending, pending);
+    if (pending) {
+      advance(20001);
+      assert.equal(ballsOf(game, player).length, 51);
+      assert.equal(runtime.summary().applied, 100);
+      assert.equal(runtime.summary().pending, pending - 50);
+    }
+  }
+});
+
+test('Lollipop ×2 and Hearts ×2 create all balls; Doughnut ×2 stacks duration', () => {
+  const { gift, player, game, runtime } = activeOverlay();
+  gift('multiball', viewer, 2);
+  assert.equal(ballsOf(game, player).length, 7);
+  gift('mega', viewer, 2);
+  assert.equal(ballsOf(game, player).filter((ball) => ball.isBig && ball.expiresAt === 65000).length, 2);
+  gift('speed', viewer, 2);
+  assert.equal(game.roundPlayers.get(player.id).speedBoostUntil, 29000);
+  assert.equal(runtime.summary().applied, 10);
+});
+
+test('territory and timed effects mutate the field; a shielded or missing target stays queued', () => {
+  const { game, player, gift, runtime, join } = activeOverlay();
+  const rp = game.roundPlayers.get(player.id);
+  gift('bomb');
+  assert.equal(runtime.summary().recent[0].status, 'Queued');
+  gift('lightning');
+  assert.equal(cellsOf(game, player.id).length, 21);
+  gift('rain');
+  assert.equal(cellsOf(game, player.id).length, 41);
+  gift('shield');
+  assert.equal(rp.shieldUntil, 20000);
+  join({ id: 'rival', name: 'Rival' });
+  join({ id: 'another', name: 'Another' });
+  gift('freeze');
+  assert.ok(game.getAlivePlayers().some(({ id, frozenUntil }) => id !== player.id && frozenUntil === 10000));
+  assert.equal(runtime.summary().pending, 0);
+});
+
+test('partial effect and checkpoint are rolled back together on a save failure', () => {
+  const { game, player, runtime } = activeOverlay();
+  const event = { count: 1000, user: viewer, gift: { name: 'Rose', effect: 'ball', enabled: true } };
+  const before = game.serializeSnapshot();
+  runtime.commit(before, [], new Map());
+  runtime.receive(event, 'stable-id', 1000, '');
+  const pending = runtime.pending(0);
+  const [change] = game.stageGifts(pending);
+  assert.equal(ballsOf(game, player).length, 51);
+  const updates = [{ id: change.row.id, amount: change.amount, reason: change.reason }];
+  const offered = new Map([[change.row.id, 0]]);
+  runtime.db.exec("CREATE TRIGGER fail_save BEFORE UPDATE ON checkpoints BEGIN SELECT RAISE(ABORT, 'simulated checkpoint failure'); END;");
+  assert.throws(() => runtime.commit(game.serializeSnapshot(), updates, offered), /simulated checkpoint failure/);
+  assert.equal(runtime.pending(0)[0].applied, 0);
+  assert.equal(runtime.snapshot().balls.length, 1);
+  game.restoreSnapshot(runtime.snapshot());
+  runtime.db.exec('DROP TRIGGER fail_save');
+  game.stageGifts(runtime.pending(0));
+  runtime.commit(game.serializeSnapshot(), updates, offered);
+  game.restoreSnapshot(runtime.snapshot());
+  assert.ok(game.stageGifts(runtime.pending(0)).every(({ amount }) => amount === 0));
+  assert.equal(ballsOf(game, player).length, 51);
+  assert.equal(runtime.summary().pending, 950);
+  assert.equal(runtime.rejectDuplicate('stable-id'), true);
+});
+
+test('a full arena rotates waiting viewers in ahead of previously active players', () => {
+  const { game, join, nextRound, advance, element } = activeOverlay();
+  game.settings.maxPlayers = 2;
+  join({ id: 'second', name: 'Second' });
+  join({ id: 'third', name: 'Third' });
+  assert.match(element('playNotice').textContent, /Queue #1/);
+  assert.equal(game.humanCount(), 2);
+  nextRound();
+  advance(5000);
+  assert.equal(game.isProfileAlive(game.getProfileByExternalId('third')), true);
+  assert.deepEqual([...game.nextPlayers.keys()], ['second']);
+});
+
+test('paused gifts wait without consuming units; resume delivers the original count', () => {
+  const { game, player, gift, runtime, advance } = activeOverlay();
+  game.setPaused(true);
+  gift('ball', viewer, 10);
+  assert.equal(ballsOf(game, player).length, 1);
+  assert.equal(runtime.summary().recent[0].reason, 'Paused');
+  advance(21000);
+  game.setPaused(false);
+  advance(16);
+  assert.equal(ballsOf(game, player).length, 11);
+  assert.equal(runtime.summary().pending, 0);
+});
+
+test('chat cannot change the fixed arcade rules between rounds', () => {
+  const { game, player, advance } = activeOverlay();
+  game.timeLeftSec = 0.01;
+  advance(20);
+  assert.equal(player.wins, 1);
+  game.handleEvent({ type: 'chat', user: viewer, text: '!classic' });
+  game.handleEvent({ type: 'chat', user: viewer, text: '!sprint' });
+  assert.equal(game.restoreSnapshot(game.serializeSnapshot()), true);
+  advance(10000);
+  assert.equal(game.roundDurationSec, 90);
+  assert.equal(game.profiles.get(player.id).wins, 1);
+  assert.equal('roundNumber' in game.stateForPanel(), false);
+});
+
+test('balls in adjacent collision buckets still bounce', () => {
+  const { game, player } = activeOverlay();
+  game.effectBall(player, 1);
+  const [a, b] = ballsOf(game, player);
+  const size = game.getBallRadius(true) * 3;
+  Object.assign(a, { x: size - 1, y: size * 2, vx: 10, vy: 0 });
+  Object.assign(b, { x: size + 1, y: size * 2, vx: -10, vy: 0 });
+  game.resolveBallToBallCollisions(game.lastTime);
+  assert.equal(a.vx, -10);
+  assert.equal(b.vx, 10);
 });

@@ -34,7 +34,7 @@ class TikFinityClient extends EventEmitter {
     if (typeof WebSocket !== 'function') {
       this.setStatus({
         state: 'error',
-        lastError: 'Node.js не поддерживает WebSocket. Нужен Node 22 или новее.'
+        lastError: 'This version of Node.js does not support WebSocket. Use Node.js 22.13 or later.'
       });
       return;
     }
@@ -84,7 +84,7 @@ class TikFinityClient extends EventEmitter {
     try {
       socket = new WebSocket(DEFAULT_URL);
     } catch {
-      this.setStatus({ state: 'error', lastError: 'Не удалось открыть соединение с TikFinity.' });
+      this.setStatus({ state: 'error', lastError: 'Could not open the TikFinity connection.' });
       this.scheduleReconnect();
       return;
     }
@@ -113,7 +113,7 @@ class TikFinityClient extends EventEmitter {
       } catch {
         this.emit('log', {
           level: 'warn',
-          message: 'TikFinity прислал некорректное JSON-сообщение.'
+          message: 'TikFinity sent invalid JSON.'
         });
         return;
       }
@@ -133,7 +133,7 @@ class TikFinityClient extends EventEmitter {
       if (this.ws !== socket) return;
       this.setStatus({
         state: 'error',
-        lastError: 'Не удалось подключиться к TikFinity. TikFinity Desktop запущен?'
+        lastError: 'Could not connect to TikFinity. Is TikFinity Desktop running?'
       });
     });
 
@@ -146,7 +146,7 @@ class TikFinityClient extends EventEmitter {
       }
       this.setStatus({
         state: 'reconnecting',
-        lastError: this.status.lastError || 'Соединение закрыто',
+        lastError: this.status.lastError || 'Connection closed',
         lastMessageAt: this.status.lastMessageAt
       });
       this.scheduleReconnect();

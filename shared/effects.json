@@ -1,101 +1,12 @@
 [
-  {
-    "id": "ball",
-    "label": "+1 шар",
-    "short": "+1 шар",
-    "icon": "🔵",
-    "description": "Добавляет игроку дополнительный шар на 20 секунд.",
-    "accent": "#FF8A65",
-    "power": 1
-  },
-  {
-    "id": "speed",
-    "label": "Ускорение",
-    "short": "x2 скорость",
-    "icon": "⚡",
-    "description": "Ускоряет все шары игрока вдвое на 12 секунд.",
-    "accent": "#FFC93C",
-    "power": 2
-  },
-  {
-    "id": "multiball",
-    "label": "Три шара",
-    "short": "+3 шара",
-    "icon": "🎈",
-    "description": "Запускает ещё три временных шара на 30 секунд.",
-    "accent": "#FFB74D",
-    "power": 2
-  },
-  {
-    "id": "lightning",
-    "label": "Молния",
-    "short": "+12 клеток",
-    "icon": "🌩️",
-    "description": "Забирает 12 случайных клеток у соперников.",
-    "accent": "#7C6BFF",
-    "power": 3
-  },
-  {
-    "id": "freeze",
-    "label": "Заморозка",
-    "short": "стоп 5 сек",
-    "icon": "❄️",
-    "description": "Останавливает шары всех соперников на 5 секунд.",
-    "accent": "#4FC3F7",
-    "power": 3
-  },
-  {
-    "id": "mega",
-    "label": "Мега-шар",
-    "short": "мега-шар",
-    "icon": "🔥",
-    "description": "Большой шар на 60 секунд захватывает крест из пяти клеток.",
-    "accent": "#FF8A3D",
-    "power": 4
-  },
-  {
-    "id": "rain",
-    "label": "Звёздный дождь",
-    "short": "+20 клеток",
-    "icon": "✨",
-    "description": "Разбросает 20 новых клеток игрока по всей карте.",
-    "accent": "#B388FF",
-    "power": 4
-  },
-  {
-    "id": "shield",
-    "label": "Щит",
-    "short": "щит 15 сек",
-    "icon": "🛡️",
-    "description": "Не даёт соперникам захватывать клетки игрока 15 секунд.",
-    "accent": "#4DD0E1",
-    "power": 4
-  },
-  {
-    "id": "bomb",
-    "label": "Бомба",
-    "short": "5×5 по лидеру",
-    "icon": "💣",
-    "description": "Взрывает область 5×5 на территории лидера.",
-    "accent": "#FF5252",
-    "power": 4
-  },
-  {
-    "id": "steal",
-    "label": "Кража",
-    "short": "украсть клетки",
-    "icon": "🪄",
-    "description": "Переносит до 24 клеток лидера игроку.",
-    "accent": "#F06292",
-    "power": 5
-  },
-  {
-    "id": "win",
-    "label": "Победа в раунде",
-    "short": "WIN!",
-    "icon": "👑",
-    "description": "Мгновенная победа в текущем раунде (1000 монет).",
-    "accent": "#FFD166",
-    "power": 6
-  }
+  {"id":"ball","label":"Extra ball","short":"+1 ball each · 20s","icon":"🔵","description":"1 extra ball per gift for 20 seconds. Max 50 extras per player and 500 balls in the arena, including starters. Overflow is queued.","accent":"#FF8A65","unit":"balls","perGift":1},
+  {"id":"speed","label":"Speed boost","short":"+12s of ×2 speed each","icon":"⚡","description":"Adds 12 seconds of double speed per gift. Up to 60 seconds active at once; overflow is queued.","accent":"#FFC93C","unit":"boosts"},
+  {"id":"multiball","label":"Three extra balls","short":"+3 balls each · 20s","icon":"🎈","description":"3 additional balls per gift for 20 seconds each. Uses the same ball limits as Rose; overflow is queued.","accent":"#FFB74D","unit":"balls","perGift":3},
+  {"id":"lightning","label":"Lightning","short":"Up to 12 cells each","icon":"🌩️","description":"One strike per gift captures up to 12 eligible cells. If no cell can be captured, the strike waits.","accent":"#7C6BFF","unit":"strikes"},
+  {"id":"freeze","label":"Freeze","short":"+5s freeze each","icon":"❄️","description":"Each gift adds 5 seconds of freeze to all current opponents. Needs an opponent; queues above 30 seconds remaining on any opponent.","accent":"#4FC3F7","unit":"freezes"},
+  {"id":"mega","label":"Mega ball","short":"1 mega ball each · 60s","icon":"🔥","description":"1 mega ball per gift for 60 seconds. It can capture a five-cell cross. Uses the same ball limits as Rose; overflow is queued.","accent":"#FF8A3D","unit":"mega balls","perGift":1},
+  {"id":"rain","label":"Starfall","short":"Up to 20 cells each","icon":"✨","description":"One starfall per gift captures up to 20 eligible cells. If no cell can be captured, the starfall waits.","accent":"#B388FF","unit":"starfalls"},
+  {"id":"shield","label":"Shield","short":"+15s shield each","icon":"🛡️","description":"Adds 15 seconds of territory protection per gift, up to 60 seconds active at once. Overflow is queued.","accent":"#4DD0E1","unit":"shields"},
+  {"id":"bomb","label":"Bomb","short":"One 5×5 blast each","icon":"💣","description":"Each gift clears up to 25 unshielded cells in a 5×5 area on the leading opponent. Waits if the opponent is shielded or missing.","accent":"#FF5252","unit":"blasts"},
+  {"id":"steal","label":"Territory steal","short":"Up to 24 stolen cells each","icon":"🪄","description":"Each gift takes up to 24 cells from the leading opponent. Waits if the opponent is shielded or missing.","accent":"#F06292","unit":"steals"}
 ]

@@ -1,219 +1,217 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <meta name="referrer" content="no-referrer">
-  <title>Пульт стримера · Арена</title>
+  <title>Host panel · TikTok Live Arena</title>
   <link rel="stylesheet" href="/css/panel.css">
   <script src="/js/panel.js" defer></script>
 </head>
 <body>
-  <a class="skip" href="#main">К управлению</a>
+  <a class="skip" href="#main">Skip to controls</a>
   <header class="masthead">
     <div class="wrap masthead-inner">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M3 3h26v26H3zM3 12h26M3 21h26M12 3v26M21 3v26" stroke="currentColor" stroke-width="2"/><path d="M12 3h9v9h-9zM3 21h9v8H3z" fill="currentColor"/><circle cx="20" cy="19" r="6" fill="#8ce8c6" stroke="currentColor" stroke-width="2"/></svg></span>
-        <span>Арена <span class="brand-sub">для TikTok Live</span></span>
+        <span>Arena <span class="brand-sub">for TikTok LIVE</span></span>
       </div>
-      <span class="badge" id="panel-status" data-tone="wait" role="status">Связь с сервером…</span>
+      <span class="badge" id="panel-status" data-tone="wait" role="status">Connecting to local server…</span>
     </div>
   </header>
 
   <main class="wrap" id="main">
     <div class="intro">
       <div>
-        <h1>Пульт стримера</h1>
-        <p>Добро пожаловать на арену! Управляйте раундом, проверяйте события и назначайте эффекты подаркам.</p>
+        <h1>Host panel</h1>
+        <p>Run rounds, rehearse viewer events, and configure gift effects for the territory arcade.</p>
       </div>
       <div class="overlay-ticket">
-        <div class="overlay-heading"><strong>Экран для LIVE Studio</strong><code>9:16</code></div>
-        <div class="actions"><button class="button" id="copy-overlay" type="button">Копировать ссылку</button><a class="button plain" id="overlay-link" href="/overlay" target="_blank" rel="noopener">Открыть ↗</a></div>
-        <p class="hint">Захватите окно игры в LIVE Studio или добавьте ссылку как источник 1080 × 1920. Откройте только один экран игры.</p>
+        <div class="overlay-heading"><strong>LIVE Studio overlay</strong><code>9:16</code></div>
+        <div class="actions"><button class="button" id="copy-overlay" type="button">Copy link</button><a class="button plain" id="overlay-link" href="/overlay" target="_blank" rel="noopener">Open overlay ↗</a></div>
+        <p class="hint">Capture the game window or add the link as a 1080 × 1920 source. Keep only one game overlay open.</p>
       </div>
     </div>
 
-    <nav class="shortcuts" aria-label="Разделы пульта">
-      <a href="#connection">Подключение</a><a href="#round">Раунд</a><a href="#demo">Демо</a><a href="#poll">Голосование</a><a href="#catalog">Подарки</a><a href="#settings">Настройки</a><a href="#activity">Журнал</a>
+    <nav class="shortcuts" aria-label="Host panel sections">
+      <a href="#connection">Connections</a><a href="#round">Round</a><a href="#demo">Demo</a><a href="#delivery">Delivery</a><a href="#catalog">Gifts</a><a href="#settings">Settings</a><a href="#activity">Activity</a>
     </nav>
 
     <div class="notice" id="notice" role="status" hidden></div>
+    <p class="compat-warning" id="compat-warning" role="alert" hidden>Restart the Arena server with <code>start.bat</code>, then refresh both pages. This server version cannot confirm gift delivery.</p>
 
     <div class="console">
       <section class="station" id="connection" aria-labelledby="connection-title">
-        <h2 class="sticker mint" id="connection-title">Подключение</h2>
+        <h2 class="sticker mint" id="connection-title">Connections</h2>
         <dl class="readouts">
-          <div><dt>Сокет TikFinity</dt><dd><span class="badge" id="socket-status" data-tone="neutral">Нет данных</span></dd></div>
-          <div><dt>Реальные события</dt><dd><strong id="live-events">Не получены</strong><span class="hint" id="live-detail">За время работы этого пульта</span></dd></div>
+          <div><dt>Game overlay</dt><dd><span class="badge" id="overlay-status" data-tone="neutral">No active overlay</span></dd></div>
+          <div><dt>TikFinity socket</dt><dd><span class="badge" id="socket-status" data-tone="neutral">Waiting for server</span></dd></div>
+          <div><dt>LIVE input</dt><dd><strong id="live-events">No events received</strong><span class="hint" id="live-detail">Socket connection alone does not mean LIVE is running.</span></dd></div>
         </dl>
         <p class="hint" id="socket-error" hidden></p>
         <div class="actions connect-actions">
-          <button class="button primary" id="connect" type="button" disabled>Подключить TikFinity</button>
-          <button class="button plain" id="disconnect" type="button" disabled>Отключить</button>
+          <button class="button primary" id="connect" type="button" disabled>Connect TikFinity</button>
+          <button class="button plain" id="disconnect" type="button" disabled>Disconnect</button>
         </div>
-        <p class="hint endpoint">Для реального эфира запустите <a href="https://tikfinity.com/app/tools/event-api" target="_blank" rel="noopener noreferrer">TikFinity Desktop</a> на том же компьютере, укажите в нём @ник и подключите эфир. Адрес событий: <code>ws://localhost:21213/</code>.</p>
+        <p class="hint endpoint">Open <a href="https://tikfinity.com/app/tools/event-api" target="_blank" rel="noopener noreferrer">TikFinity Desktop</a> on this PC, set your @handle, and connect your LIVE. Event endpoint: <code>ws://localhost:21213/</code>.</p>
       </section>
 
       <section class="station" id="round" aria-labelledby="round-title">
-        <h2 class="sticker yellow" id="round-title">Раунд</h2>
+        <h2 class="sticker yellow" id="round-title">Round</h2>
         <div class="scoreboard">
-          <div><span>Раунд</span><strong id="round-number">—</strong></div>
-          <div><span>Время</span><strong id="round-time">—:—</strong></div>
-          <div><span>Игроки</span><strong id="round-players">—</strong></div>
+          <div><span>Time</span><strong id="round-time">—:—</strong></div>
+          <div><span>Players</span><strong id="round-players">—</strong></div>
         </div>
-        <p class="hint round-detail" id="round-status">Ожидаем данные от оверлея.</p>
+        <p class="hint round-detail" id="round-status">Waiting for the overlay.</p>
+        <p class="hint" id="round-queue" hidden></p>
         <div class="actions">
-          <button class="button" id="round-toggle" type="button" disabled>Пауза</button>
-          <button class="button primary" type="button" data-command="newRound" disabled>Новый раунд</button>
-          <button class="button plain" type="button" data-command="reset" disabled>Сбросить игру</button>
+          <button class="button" id="round-toggle" type="button" disabled>Pause</button>
+          <button class="button primary" type="button" data-command="newRound" disabled>New round</button>
+          <button class="button plain" type="button" data-command="reset" disabled>Reset game</button>
         </div>
         <div class="live-roster-wrap">
-          <div class="live-roster-head"><span>Игроки в бою (ручная выдача)</span></div>
+          <div class="live-roster-head"><span>Players in the arena</span></div>
           <ul class="live-roster" id="live-players-list"></ul>
-          <p class="hint" id="live-players-empty">На арене пока нет игроков.</p>
+          <p class="hint" id="live-players-empty">No players in the arena yet.</p>
         </div>
       </section>
 
       <section class="station" id="demo" aria-labelledby="demo-title">
-        <h2 class="sticker lavender" id="demo-title">Демо-события</h2>
-        <p class="hint">Проверка без эфира. Демо-события влияют на открытый оверлей.</p>
-        <label class="field">Имя демо-игрока
-          <input id="demo-name" list="demo-names" maxlength="24" value="Мила" autocomplete="off" required>
+        <h2 class="sticker lavender" id="demo-title">Demo events</h2>
+        <p class="hint">Local simulation. Gifts use the same catalog rules as LIVE. Without an active overlay, gifts are received but not applied.</p>
+        <label class="field">Demo player name
+          <input id="demo-name" list="demo-names" maxlength="24" value="Mila" autocomplete="off" required>
         </label>
-        <datalist id="demo-names"><option value="Мила"><option value="Макс"><option value="Саша"><option value="Ника"><option value="Тимур"><option value="Аня"><option value="Рома"><option value="Оля"></datalist>
+        <datalist id="demo-names"><option value="Mila"><option value="Max"><option value="Sasha"><option value="Nika"><option value="Timur"><option value="Anya"><option value="Roman"><option value="Olya"></datalist>
+        <p class="hint" id="demo-entry-rule">200 likes to join free. Chat is optional.</p>
         <div class="actions">
-          <button class="button" id="demo-join" type="button" disabled>!join</button>
-          <button class="button" id="demo-like" type="button" disabled>+25 лайков</button>
+          <button class="button primary" id="demo-like" type="button" disabled>Send 200 likes</button>
+          <button class="button plain" id="demo-join" type="button" disabled>!join</button>
         </div>
         <div class="gift-send">
-          <label class="field">Подарок <select id="demo-gift" disabled><option>Каталог загружается…</option></select></label>
-          <label class="field">Кол-во <input id="demo-count" type="number" min="1" max="100000" step="1" value="1" required></label>
-          <button class="button lavender" id="demo-send" type="button" disabled>Отправить</button>
+          <label class="field">Gift <select id="demo-gift" disabled><option>Loading catalog…</option></select></label>
+          <label class="field">Quantity <input id="demo-count" type="number" min="1" max="100000" step="1" value="1" required></label>
+          <button class="button lavender" id="demo-send" type="button" disabled>Send gift</button>
         </div>
       </section>
 
-      <section class="station" id="poll" aria-labelledby="poll-title">
-        <h2 class="sticker mint" id="poll-title">Голосование</h2>
-        <p class="hint">Запустите опрос в TikTok, если он доступен. Выбранный здесь пресет применится со следующего раунда.</p>
-        <div class="actions">
-          <button class="button" type="button" data-command="pollShow" disabled>Показать варианты</button>
-          <button class="button plain" type="button" data-command="pollHide" disabled>Скрыть</button>
-        </div>
-        <form id="poll-form">
-          <label class="field">Победивший пресет <select id="poll-preset"></select></label>
-          <p class="hint" id="preset-detail"></p>
-          <button class="button primary" id="poll-apply" type="submit" disabled>Применить и показать итог</button>
-        </form>
-      </section>
     </div>
+
+    <section class="sheet" id="delivery" aria-labelledby="delivery-title">
+      <h2 class="sticker mint" id="delivery-title">Gift delivery</h2>
+      <p class="hint" id="delivery-totals">Waiting for the local server.</p>
+      <p class="hint">Received: saved by the server. Queued: waiting for the arena. Applied: confirmed in a game checkpoint. Unit totals include demo and LIVE.</p>
+      <p class="hint" id="delivery-empty">No gifts received yet.</p>
+      <ul class="log" id="delivery-list" aria-label="Latest gift deliveries"></ul>
+    </section>
 
     <section class="sheet" id="catalog" aria-labelledby="catalog-title">
       <div class="section-heading">
-        <h2 class="sticker yellow" id="catalog-title">Каталог подарков</h2>
+        <h2 class="sticker yellow" id="catalog-title">Gift catalog</h2>
         <div class="actions">
-          <button class="button primary" id="apply-balanced-gifts" type="button" disabled>🎯 Набор 1–1000 мон.</button>
-          <button class="button lavender" id="load-popular-gifts" type="button" disabled>✨ Все 93 подарка</button>
-          <button class="button" id="import-button" type="button" disabled>Импорт JSON</button>
+          <button class="button primary" id="apply-balanced-gifts" type="button" disabled>Load launch gifts</button>
+          <button class="button lavender" id="load-popular-gifts" type="button" disabled>Load TikTok directory</button>
+          <button class="button" id="import-button" type="button" disabled>Import JSON</button>
           <input id="import-file" type="file" accept=".json,application/json" hidden>
-          <button class="button" id="gift-add" type="button" disabled>+ Добавить</button>
+          <button class="button" id="gift-add" type="button" disabled>+ Add gift</button>
         </div>
       </div>
-      <p class="hint">Подарки из эфира появятся здесь автоматически. Новые подарки не запускают эффект, пока вы его не назначите и не включите подарок. Импорт добавляет данные, не меняя назначения.</p>
+      <p class="hint">Unknown or disabled gifts have no effect in LIVE or demo. There is no price matching. Imported entries do not change existing assignments.</p>
       <div class="catalog-tools">
-        <label class="field">Поиск <input id="gift-search" type="search" placeholder="Название, ID или эффект" autocomplete="off"></label>
+        <label class="field">Search <input id="gift-search" type="search" placeholder="Name, ID, or effect" autocomplete="off"></label>
         <span class="hint" id="gift-count"></span>
       </div>
-      <ul class="gift-list" id="gift-list" aria-label="Подарки"></ul>
-      <p class="hint" id="gift-empty">Каталог загружается…</p>
+      <ul class="gift-list" id="gift-list" aria-label="Gifts"></ul>
+      <p class="hint" id="gift-empty">Loading catalog…</p>
     </section>
 
     <section class="sheet" id="settings" aria-labelledby="settings-title">
       <div class="section-heading">
-        <h2 class="sticker lavender" id="settings-title">Настройки игры</h2>
-        <div class="actions"><span class="hint" id="settings-note">Настройки загружаются…</span><a class="button plain" href="/api/config/export" download>Скачать настройки</a></div>
+        <h2 class="sticker lavender" id="settings-title">Game settings</h2>
+        <div class="actions"><span class="hint" id="settings-note">Loading settings…</span><a class="button plain" href="/api/config/export" download>Export settings</a></div>
       </div>
       <form id="settings-form">
         <fieldset id="settings-fields" disabled>
-          <legend class="sr-only">Параметры игры и оверлея</legend>
+          <legend class="sr-only">Game and overlay settings</legend>
           <div class="settings-grid">
             <div class="settings-group">
-              <h3>Поле и раунд</h3>
-              <label class="field">Раунд, сек. <input name="roundSeconds" type="number" min="30" max="3600" required></label>
-              <label class="field">Скорость <input name="speed" type="number" min="0.5" max="2.5" step="any" required></label>
-              <label class="field">Столбцы <input name="gridCols" type="number" min="14" max="60" required></label>
-              <label class="field">Строки <input name="gridRows" type="number" min="18" max="80" required></label>
-              <p class="hint">Рекомендуется 27 × 40 (или 36 × 54 / 45 × 68 при большом онлайне). Применится в следующем раунде.</p>
-              <label class="field">Следующий раунд через, сек. <input name="autoNextRoundSec" type="number" min="3" max="60" required></label>
-              <label class="field">Лимит игроков <input name="maxPlayers" type="number" min="2" max="60" required></label>
+              <h3>Board and round</h3>
+              <label class="field">Round duration (seconds) <input name="roundSeconds" type="number" min="30" max="3600" required></label>
+              <label class="field">Ball speed <input name="speed" type="number" min="0.5" max="2.5" step="any" required></label>
+              <label class="field">Columns <input name="gridCols" type="number" min="14" max="60" required></label>
+              <label class="field">Rows <input name="gridRows" type="number" min="18" max="80" required></label>
+              <p class="hint">Recommended: 27 × 40, or a larger board for more players. Board and timer changes take effect next round.</p>
+              <label class="field">Results screen (seconds) <input name="autoNextRoundSec" type="number" min="3" max="60" required></label>
+              <label class="field">Player limit <input name="maxPlayers" type="number" min="2" max="60" required></label>
             </div>
             <div class="settings-group">
-              <h3>Вход в игру</h3>
-              <label class="field">Команда в чате <input name="joinCommand" maxlength="24" autocomplete="off" required></label>
-              <label class="field">Лайков за вход / +1 шар <input name="likesToJoin" type="number" min="0" max="100000" required></label>
-              <label class="check"><input name="joinViaLikes" type="checkbox">Вход и +1 шар за лайки (кроме выбывших)</label>
-              <label class="check"><input name="giftAutoJoin" type="checkbox">Вход по подарку</label>
-              <label class="check"><input name="showJoinHint" type="checkbox">Подсказка для входа</label>
+              <h3>Joining the game</h3>
+              <label class="field">Chat command <input name="joinCommand" maxlength="24" autocomplete="off" required></label>
+              <label class="field">Likes to join or earn +1 ball <input name="likesToJoin" type="number" min="0" max="100000" required></label>
+              <label class="check"><input name="joinViaLikes" type="checkbox">Allow likes to join and earn balls</label>
+              <label class="check"><input name="giftAutoJoin" type="checkbox">Let gifts auto-join players</label>
+              <label class="check"><input name="showJoinHint" type="checkbox">Show the free join prompt</label>
             </div>
             <div class="settings-group">
-              <h3>Оверлей</h3>
-              <label class="field">Подарков на витрине <input name="showcaseCount" type="number" min="1" max="8" required></label>
-              <label class="field">Смена витрины, сек. <input name="showcaseRotateSec" type="number" min="2" max="60" required></label>
-              <label class="check"><input name="showCoins" type="checkbox">Показывать цены</label>
-              <label class="check"><input name="giftAlerts" type="checkbox">Оповещения о подарках</label>
-              <label class="check"><input name="sound" type="checkbox">Звук</label>
+              <h3>Overlay</h3>
+              <label class="field">Fixed gift cards (up to 3) <input name="showcaseCount" type="number" min="1" max="3" required></label>
+              <label class="check"><input name="showCoins" type="checkbox">Show coin prices</label>
+              <label class="check"><input name="giftAlerts" type="checkbox">Show gift alerts</label>
+              <label class="check"><input name="sound" type="checkbox">Game audio</label>
             </div>
           </div>
-          <div class="actions settings-actions"><button class="button primary" id="settings-save" type="submit" disabled>Сохранить настройки</button><button class="button plain" id="settings-revert" type="button" disabled>Отменить правки</button></div>
+          <div class="actions settings-actions"><button class="button primary" id="settings-save" type="submit" disabled>Save settings</button><button class="button plain" id="settings-revert" type="button" disabled>Discard edits</button></div>
         </fieldset>
       </form>
     </section>
 
     <section class="sheet activity" id="activity" aria-labelledby="activity-title">
       <div class="section-heading">
-        <h2 class="sticker mint" id="activity-title">Журнал</h2>
-        <div class="log-filters" aria-label="Фильтр журнала">
-          <button class="filter" type="button" data-filter="all" aria-pressed="true">Все</button>
-          <button class="filter" type="button" data-filter="live" aria-pressed="false">Эфир</button>
-          <button class="filter" type="button" data-filter="demo" aria-pressed="false">Демо</button>
+        <h2 class="sticker mint" id="activity-title">Activity log</h2>
+        <div class="log-filters" aria-label="Activity log filter">
+          <button class="filter" type="button" data-filter="all" aria-pressed="true">All</button>
+          <button class="filter" type="button" data-filter="live" aria-pressed="false">LIVE</button>
+          <button class="filter" type="button" data-filter="demo" aria-pressed="false">Demo</button>
         </div>
       </div>
-      <p class="hint" id="log-empty">Событий пока нет.</p>
-      <ul class="log" id="log-list" aria-label="Последние события" tabindex="0" hidden></ul>
+      <p class="hint" id="log-empty">No events yet.</p>
+      <ul class="log" id="log-list" aria-label="Recent activity" tabindex="0" hidden></ul>
     </section>
   </main>
 
   <dialog id="gift-dialog" aria-labelledby="gift-editor-title">
     <form id="gift-form">
       <div class="section-heading">
-        <h2 class="sticker lavender" id="gift-editor-title">Подарок</h2>
-        <button class="button plain" id="gift-close" type="button" aria-label="Закрыть редактор">Закрыть</button>
+        <h2 class="sticker lavender" id="gift-editor-title">Gift</h2>
+        <button class="button plain" id="gift-close" type="button" aria-label="Close gift editor">Close</button>
       </div>
       <fieldset id="gift-fields">
-        <legend class="sr-only">Параметры подарка</legend>
+        <legend class="sr-only">Gift settings</legend>
         <div class="gift-picker" id="gift-picker-section">
           <div class="gift-picker-head">
-            <label class="field">Выбрать из списка подарков TikTok (реальные ID и картинки)
-              <input id="gift-picker-search" type="search" placeholder="Поиск: Rose, Galaxy, Lion, Doughnut…" autocomplete="off">
+            <label class="field">Choose from the TikTok gift directory
+              <input id="gift-picker-search" type="search" placeholder="Search: Rose, Galaxy, Lion, Doughnut…" autocomplete="off">
             </label>
           </div>
-          <div class="gift-picker-grid" id="gift-picker-list" role="listbox" aria-label="Подарки TikTok"></div>
+          <div class="gift-picker-grid" id="gift-picker-list" role="group" aria-label="TikTok gifts"></div>
         </div>
         <div class="editor-grid">
-          <label class="field">Название <input name="name" maxlength="40" required autofocus></label>
-          <label class="field">ID TikTok <input name="tiktokId" maxlength="40" autocomplete="off" placeholder="Можно оставить пустым"></label>
-          <label class="field">Монеты <input name="coins" type="number" min="0" max="10000000" required></label>
-          <label class="field">Эффект <select name="effect" required></select></label>
+          <label class="field">Name <input name="name" maxlength="40" required autofocus></label>
+          <label class="field">TikTok ID <input name="tiktokId" maxlength="40" autocomplete="off" placeholder="Optional"></label>
+          <label class="field">Coins <input name="coins" type="number" min="0" max="10000000" required></label>
+          <label class="field">Effect <select name="effect"></select></label>
         </div>
-        <label class="field">Описание <textarea name="description" maxlength="120" rows="2" placeholder="Если пусто, используем описание эффекта"></textarea></label>
+        <p id="gift-rule" class="hint"></p>
+        <label class="field">Host note <textarea name="description" maxlength="160" rows="2" placeholder="Optional private note"></textarea></label>
         <div class="image-editor">
           <div id="gift-preview"></div>
-          <label class="field">Ссылка на картинку <input name="image" maxlength="1500" placeholder="https://… или /uploads/…" autocomplete="off"></label>
+          <label class="field">Image URL <input name="image" maxlength="1500" placeholder="https://… or /uploads/…" autocomplete="off"></label>
         </div>
-        <label class="field upload-field">Или загрузите файл (до 900 КБ) <input id="gift-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
-        <label class="check"><input name="enabled" type="checkbox">Включить эффект подарка</label>
+        <label class="field upload-field">Or upload an image (up to 900 KB) <input id="gift-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+        <label class="check"><input name="enabled" type="checkbox">Enable gift effect</label>
         <p class="hint" id="gift-editor-id" hidden></p>
-        <div class="actions editor-actions"><button class="button primary" type="submit">Сохранить подарок</button><button class="button" id="gift-test" type="button" hidden>Тест сохранённого</button></div>
+        <div class="actions editor-actions"><button class="button primary" type="submit">Save gift</button><button class="button" id="gift-test" type="button" hidden>Test saved gift</button></div>
       </fieldset>
       <p class="hint editor-message" id="gift-message" role="status" hidden></p>
     </form>

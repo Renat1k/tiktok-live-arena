@@ -80,7 +80,7 @@ function normalizeUser(input) {
     data.nickname,
     data.uniqueId,
     data.unique_id,
-    'Гость'
+    'Viewer'
   );
   const avatar = imageFrom(
     user.profilePictureUrl,
@@ -97,7 +97,7 @@ function normalizeUser(input) {
   return {
     id: text(idRaw || username || name, 80) || 'guest',
     username: text(username || name, 80),
-    name: text(name, 40) || 'Гость',
+    name: text(name, 40) || 'Viewer',
     avatar
   };
 }
@@ -205,10 +205,10 @@ function normalizeTikFinity(raw, source = 'tikfinity') {
       extended.giftType,
       0
     ), 0);
-    const streakable = giftType === 1;
     const repeatEnd = data.repeatEnd ?? data.repeat_end ??
       nested.repeatEnd ?? nested.repeat_end;
-    const final = !streakable || repeatEnd == null || repeatEnd === true ||
+    const streakable = giftType === 1 || (giftType === 0 && repeatEnd != null);
+    const final = !streakable || repeatEnd === true ||
       repeatEnd === 1 || repeatEnd === '1' || repeatEnd === 'true';
     const count = toCount(first(
       data.repeatCount,
@@ -224,7 +224,7 @@ function normalizeTikFinity(raw, source = 'tikfinity') {
       nested.groupId,
       nested.group_id
     ), 80);
-    const messageId = text(first(data.msgId, data.msg_id), 80);
+    const messageId = text(first(data.msgId, data.msg_id, raw.msgId, raw.msg_id), 80);
 
     if (!gift.name && !gift.tiktokId) return null;
     return {
@@ -235,7 +235,8 @@ function normalizeTikFinity(raw, source = 'tikfinity') {
       count,
       final,
       streakable,
-      groupId: groupId && groupId !== '0' ? groupId : messageId === '0' ? '' : messageId,
+      groupId: groupId === '0' ? '' : groupId,
+      messageId: messageId === '0' ? '' : messageId,
       ts: Date.now()
     };
   }
@@ -275,7 +276,7 @@ function parseJoinCommand(message, joinCommand = '!join') {
   if (typeof message !== 'string') return false;
   const normalized = message.trim().toLowerCase().replace(/\s+/g, ' ');
   const command = String(joinCommand || '!join').trim().toLowerCase();
-  return normalized === command || normalized.startsWith(`${command} `);
+  return normalized === command;
 }
 
 function demoUser(index = 0) {
@@ -297,7 +298,7 @@ function buildDemoRaw(kind, options = {}) {
   const base = {
     userId: user.userId || user.id || `demo-${Date.now()}`,
     uniqueId: user.uniqueId || user.username || `demo_${Date.now()}`,
-    nickname: user.nickname || user.name || 'Гость',
+    nickname: user.nickname || user.name || 'Viewer',
     profilePictureUrl: user.profilePictureUrl || user.avatar || ''
   };
 

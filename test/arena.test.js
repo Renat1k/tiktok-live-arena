@@ -44,7 +44,7 @@ test('settings are clamped and the join command is normalized', () => {
   assert.equal(settings.gridRows, 18);
   assert.equal(settings.likesToJoin, 0);
   assert.equal(settings.joinCommand, '!join');
-  assert.equal(settings.showcaseCount, 8);
+  assert.equal(settings.showcaseCount, 3);
   assert.equal(settings.sound, false);
 });
 
@@ -80,16 +80,12 @@ test('coin tiers map to a sensible default effect', () => {
   assert.equal(defaultEffectForCoins(29999), 'steal');
 });
 
-test('coin equivalent matching finds enabled gifts within range (e.g. 99-101 for 100 coins)', () => {
+test('launch gifts only match by configured identity and cannot include instant win', () => {
   const store = new ConfigStore();
   store.applyBalancedPreset(require('../shared/tiktok-gifts.json'));
-  assert.equal(store.findEquivalentGiftByCoins(1)?.effect, 'ball');
-  assert.equal(store.findEquivalentGiftByCoins(99)?.effect, 'lightning');
-  assert.equal(store.findEquivalentGiftByCoins(101)?.effect, 'lightning');
-  assert.equal(store.findEquivalentGiftByCoins(200)?.effect, 'mega');
-  assert.equal(store.findEquivalentGiftByCoins(399)?.effect, 'bomb');
-  assert.equal(store.findEquivalentGiftByCoins(1000)?.effect, 'win');
-  assert.equal(store.findEquivalentGiftByCoins(55), null);
+  assert.equal(store.findGiftForEvent({ tiktokId: '5655' }).effect, 'ball');
+  assert.equal(store.findGiftForEvent({ tiktokId: 'unknown', coins: 1 }), null);
+  assert.equal(sanitizeGift({ id: 'team-crown', name: 'Team Crown', effect: 'win', enabled: true }).enabled, false);
 });
 
 test('config store persists gifts and settings', () => {
@@ -287,13 +283,13 @@ test('null TikFinity fields do not crash or create nameless gifts', () => {
   } });
   assert.equal(event.gift.tiktokId, '404');
   assert.equal(event.gift.name, '');
-  assert.equal(event.final, true);
+  assert.equal(event.final, false);
 });
 
 test('join command parsing is strict enough to avoid accidental joins', () => {
   assert.equal(parseJoinCommand('!join', '!join'), true);
   assert.equal(parseJoinCommand('  !JOIN  ', '!join'), true);
-  assert.equal(parseJoinCommand('!join now', '!join'), true);
+  assert.equal(parseJoinCommand('!join now', '!join'), false);
   assert.equal(parseJoinCommand('join', '!join'), false);
   assert.equal(parseJoinCommand('!joiner', '!join'), false);
 });
@@ -433,6 +429,7 @@ test('local HTTP API and TikFinity event stream', async (t) => {
       const messages = sseMessages(res);
       const hello = (await messages.next()).value;
       assert.equal(hello.type, 'hello');
+      assert.equal(hello.overlayProtocol, 2);
       assert.equal(hello.config.settings.chatHeight, 300);
 
       const result = await json('/api/settings', 'PUT', { settings: { chatHeight: 420.8 } }, { Origin: origin });
@@ -507,7 +504,9 @@ test('local HTTP API and TikFinity event stream', async (t) => {
     assert.equal(event.gift.configId, 'doughnut');
     assert.equal(event.gift.effect, 'speed');
     assert.equal(event.gift.enabled, true);
-    assert.equal(event.gift.description, before.gifts.find((gift) => gift.id === 'doughnut').description);
+    assert.match(event.gift.description, /12 seconds/);
+    assert.equal(result.body.delivery.status, 'Received');
+    assert.equal(result.body.overlayActive, false);
     assert.deepEqual((await state()).config, before);
     assert.equal((await json('/api/demo', 'POST', { kind: 'gift', giftId: 'missing' })).status, 404);
   });
@@ -532,9 +531,7 @@ test('local HTTP API and TikFinity event stream', async (t) => {
       const gift = (changes = {}) => ({ event: 'gift', data: { ...data, ...changes } });
       sockets[0].receive(JSON.stringify(gift()));
       assert.equal((await messages.next()).value.type, 'status');
-      const partial = (await messages.next()).value.event;
-      assert.equal(partial.final, false);
-      assert.equal(partial.gift.configId, null);
+      assert.equal((await state()).stats.gifts, before.stats.gifts);
       assert.equal((await state()).config.revision, before.config.revision);
 
       const final = gift({ repeatEnd: true, repeatCount: 3 });
@@ -549,15 +546,14 @@ test('local HTTP API and TikFinity event stream', async (t) => {
       assert.equal(badMessage.type, 'log');
       assert.equal(badEvent.type, 'log');
       assert.doesNotMatch(`${badMessage.message} ${badEvent.message}`, /private/);
-      const configUpdate = (await messages.next()).value;
       const liveUpdate = (await messages.next()).value;
-      const discovered = configUpdate.config.gifts.find((item) => item.tiktokId === '202');
       assert.equal(liveUpdate.type, 'tiktok');
       assert.equal(liveUpdate.event.final, true);
-      assert.equal(liveUpdate.event.gift.configId, discovered.id);
+      assert.equal(liveUpdate.event.gift.configId, null);
       assert.equal(liveUpdate.event.gift.enabled, false);
       assert.equal(liveUpdate.event.gift.effect, null);
       assert.equal(liveUpdate.event.gift.description, '');
+      assert.equal(liveUpdate.delivery.status, 'No effect configured');
 
       const after = await state();
       assert.equal(after.stats.gifts, before.stats.gifts + 3);
@@ -565,6 +561,10 @@ test('local HTTP API and TikFinity event stream', async (t) => {
       const deduped = await state();
       assert.deepEqual(deduped.config, after.config);
       assert.deepEqual(deduped.stats, after.stats);
+      sockets[0].receive(JSON.stringify(gift({ repeatEnd: true, groupId: 'discovery-group' })));
+      const configUpdate = (await messages.next()).value;
+      const discovered = configUpdate.config.gifts.find((item) => item.tiktokId === '202');
+      assert.equal((await messages.next()).value.event.gift.configId, discovered.id);
       assert.equal((await json(`/api/gifts/${discovered.id}`, 'PATCH', {
         enabled: true, effect: 'rain', description: 'Now active'
       })).status, 200);
@@ -573,9 +573,44 @@ test('local HTTP API and TikFinity event stream', async (t) => {
       const active = (await messages.next()).value.event.gift;
       assert.equal(active.enabled, true);
       assert.equal(active.effect, 'rain');
-      assert.equal(active.description, 'Now active');
+      assert.match(active.description, /20 eligible cells/);
     } finally {
       res.destroy();
     }
+  });
+
+  await t.test('one overlay lease works across hostnames and fences old writes', async () => {
+    const owner = '11111111-1111-4111-8111-111111111111';
+    const other = '22222222-2222-4222-8222-222222222222';
+    const claim = (owner, headers) => json('/api/overlay/claim', 'POST', { owner, protocol: 2 }, headers);
+    assert.equal((await json('/api/overlay/claim', 'POST', { owner, protocol: 1 })).status, 426);
+    const first = await claim(owner);
+    const localhost = { Host: `localhost:${port}`, Origin: `http://localhost:${port}` };
+    assert.equal(first.status, 200);
+    assert.equal((await claim(other, localhost)).status, 409);
+    assert.equal((await json('/api/game-state', 'POST', { state: {}, snapshot: { grid: [] }, updates: [], commandIds: [], token: first.body.token })).status, 200);
+    assert.equal((await state()).overlayActive, true);
+    await json('/api/overlay/release', 'POST', { token: first.body.token });
+    assert.equal((await claim(other, localhost)).status, 200);
+    assert.equal((await json('/api/game-state', 'POST', { state: {}, snapshot: { grid: [] }, updates: [], commandIds: [], token: first.body.token })).status, 409);
+  });
+
+  await t.test('acknowledged gift notice stays gone across overlay claims while the gift remains queued', async () => {
+    const owner = '22222222-2222-4222-8222-222222222222';
+    const claim = async () => (await json('/api/overlay/claim', 'POST', { owner, protocol: 2 })).body;
+    const first = await claim();
+    assert.ok(first.notice);
+    const commit = (lease, noticeId) => json('/api/game-state', 'POST', {
+      token: lease.token, state: {}, snapshot: { grid: [] }, updates: [], commandIds: [], noticeId
+    });
+    assert.equal((await commit(first, first.notice.id + 1000)).status, 400);
+    assert.equal((await claim()).notice.id, first.notice.id);
+    const current = await claim();
+    assert.equal((await commit(current, current.notice.id)).status, 200);
+    const next = await claim();
+    assert.notEqual(next.notice?.id, current.notice.id);
+    assert.ok(next.pending.some((row) => row.id === current.notice.id && row.applied === 0));
+    await commit(next, null);
+    assert.equal((await json('/api/command', 'POST', { command: 'pollShow' })).status, 400);
   });
 });

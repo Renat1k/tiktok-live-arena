@@ -19,7 +19,7 @@ const MAX_GIFTS = 250;
 const MAX_COINS = 10000000;
 
 const DEFAULT_SETTINGS = {
-  roundSeconds: 300,
+  roundSeconds: 90,
   gridCols: 27,
   gridRows: 40,
   speed: 1,
@@ -29,8 +29,7 @@ const DEFAULT_SETTINGS = {
   giftAutoJoin: true,
   joinCommand: '!join',
   maxPlayers: 24,
-  showcaseCount: 7,
-  showcaseRotateSec: 6,
+  showcaseCount: 3,
   chatHeight: 300,
   showCoins: true,
   giftAlerts: true,
@@ -45,7 +44,7 @@ const SEED_GIFTS = [
     coins: 1,
     image: 'https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/eba3a9bb85c33e017f3648eaf88d7189~tplv-obj.png',
     effect: 'ball',
-    description: '+1 шар на 45 секунд',
+    description: defaultDescriptionForEffect('ball'),
     enabled: true,
     auto: false,
     tiktokId: '',
@@ -59,7 +58,7 @@ const SEED_GIFTS = [
     coins: 30,
     image: 'https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/4e7ad6bdf0a1d860c538f38026d4e812~tplv-obj.png',
     effect: 'speed',
-    description: 'Ускоряет шары игрока вдвое на 12 секунд',
+    description: defaultDescriptionForEffect('speed'),
     enabled: true,
     auto: false,
     tiktokId: '',
@@ -73,7 +72,7 @@ const SEED_GIFTS = [
     coins: 29999,
     image: 'https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/4fb89af2082a290b37d704e20f4fe729~tplv-obj.png',
     effect: 'steal',
-    description: 'Переносит до 24 клеток лидера игроку',
+    description: defaultDescriptionForEffect('steal'),
     enabled: true,
     auto: false,
     tiktokId: '',
@@ -138,7 +137,7 @@ function inputError(message, status = 400) {
 }
 
 function validateCatalogGift(item, index) {
-  const invalid = () => inputError(`Запись № ${index + 1}: проверьте tiktokId, name, coins и image.`);
+  const invalid = () => inputError(`Entry ${index + 1}: check tiktokId, name, coins, and image.`);
   if (!item || typeof item !== 'object' || Array.isArray(item)) throw invalid();
   const { tiktokId = '', name, coins = 0, image = '' } = item;
   if (!(typeof tiktokId === 'string' || (Number.isSafeInteger(tiktokId) && tiktokId >= 0)) ||
@@ -179,8 +178,7 @@ function sanitizeSettings(input = {}) {
   settings.speed = clampNumber(settings.speed, 0.5, 2.5, DEFAULT_SETTINGS.speed);
   settings.likesToJoin = clampInt(settings.likesToJoin, 0, 100000, DEFAULT_SETTINGS.likesToJoin);
   settings.maxPlayers = clampInt(settings.maxPlayers, 2, 60, DEFAULT_SETTINGS.maxPlayers);
-  settings.showcaseCount = clampInt(settings.showcaseCount, 1, 8, DEFAULT_SETTINGS.showcaseCount);
-  settings.showcaseRotateSec = clampInt(settings.showcaseRotateSec, 2, 60, DEFAULT_SETTINGS.showcaseRotateSec);
+  settings.showcaseCount = clampInt(settings.showcaseCount, 1, 3, DEFAULT_SETTINGS.showcaseCount);
   settings.chatHeight = Math.min(560, Math.max(120, Math.trunc(settings.chatHeight)));
   settings.autoNextRoundSec = clampInt(settings.autoNextRoundSec, 3, 60, DEFAULT_SETTINGS.autoNextRoundSec);
   settings.joinCommand = normalizeJoinCommand(settings.joinCommand);
@@ -210,9 +208,10 @@ function sanitizeGift(input, { keepId = true } = {}) {
   if (!id) id = `gift-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
   id = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `gift-${Date.now().toString(36)}`;
 
-  const effect = EFFECT_IDS.has(source.effect) ? source.effect
+  const retired = source.effect === 'win' || String(source.tiktokId) === '6182' || /^(team crown|team-crown)$/i.test(source.name || source.id || '');
+  const effect = retired ? null : EFFECT_IDS.has(source.effect) ? source.effect
     : source.effect === null || source.effect === '' ? null : defaultEffectForCoins(source.coins);
-  const name = cleanText(source.name, 40, 'Подарок');
+  const name = cleanText(source.name, 40, 'Gift');
   const image = safeImageUrl(source.image);
   const tiktokId = cleanTikTokId(source.tiktokId);
 
@@ -222,7 +221,7 @@ function sanitizeGift(input, { keepId = true } = {}) {
     coins: clampInt(source.coins, 0, MAX_COINS, 0),
     image,
     effect,
-    description: cleanText(source.description, 120, defaultDescriptionForEffect(effect)),
+    description: retired ? '' : cleanText(source.description, 160, defaultDescriptionForEffect(effect)),
     enabled: effect !== null && source.enabled !== false,
     auto: source.auto === true,
     tiktokId,
@@ -314,7 +313,15 @@ class ConfigStore {
     ensureDirs();
     const tmp = `${CONFIG_PATH}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(config, null, 2), 'utf8');
-    fs.renameSync(tmp, CONFIG_PATH);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(tmp, CONFIG_PATH);
+        return;
+      } catch (error) {
+        if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt === 4) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
+      }
+    }
   }
 
   snapshot() {
@@ -349,21 +356,21 @@ class ConfigStore {
 
   addGift(input) {
     const name = cleanText(input && input.name, 40, '');
-    if (!name) throw inputError('Укажи название подарка');
+    if (!name) throw inputError('Enter a gift name');
     const tiktokId = cleanTikTokId(input.tiktokId);
     const { gift: existing, ambiguous } = matchGift(this.config.gifts, tiktokId, name);
-    if (ambiguous) throw inputError('Укажи ID TikTok: подарков с таким названием несколько', 409);
+    if (ambiguous) throw inputError('Enter a TikTok ID: several gifts have this name', 409);
     if (existing) {
       return this.updateGift(existing.id, { ...input, name, tiktokId: tiktokId || existing.tiktokId });
     }
 
     if (this.config.gifts.length >= MAX_GIFTS) {
-      throw inputError('В каталоге уже 250 подарков — удали лишние', 409);
+      throw inputError('The catalog already has 250 gifts', 409);
     }
 
     const effect = EFFECT_IDS.has(input.effect)
       ? input.effect
-      : defaultEffectForCoins(input.coins);
+      : input.effect == null || input.effect === '' ? null : defaultEffectForCoins(input.coins);
     const gift = sanitizeGift({
       ...input,
       id: '',
@@ -381,13 +388,13 @@ class ConfigStore {
 
   updateGift(id, patch) {
     const gift = this.findGift(id);
-    if (!gift) throw inputError('Подарок не найден', 404);
+    if (!gift) throw inputError('Gift not found', 404);
     if (patch?.effect != null && patch.effect !== '' && !EFFECT_IDS.has(patch.effect)) {
-      throw inputError('Неизвестный эффект подарка');
+      throw inputError('Unknown gift effect');
     }
     const next = sanitizeGift({ ...gift, ...(patch || {}), id });
     if (next.tiktokId && this.config.gifts.some((item) => item !== gift && item.tiktokId === next.tiktokId)) {
-      throw inputError('Подарок с таким ID TikTok уже есть', 409);
+      throw inputError('A gift with that TikTok ID already exists', 409);
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'image')) {
       next.imageAuto = false;
@@ -420,16 +427,16 @@ class ConfigStore {
 
   importGifts(entries) {
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > MAX_GIFTS) {
-      throw inputError('Нужен массив gifts из 1–250 записей.');
+      throw inputError('Provide a gifts array with 1–250 entries.');
     }
     const incoming = Array.from(entries, validateCatalogGift);
     const gifts = this.config.gifts.slice();
     const seen = new Set();
     for (const item of incoming) {
       const { gift, ambiguous } = matchGift(gifts, item.tiktokId, item.name);
-      if (ambiguous) throw inputError('Укажи ID TikTok: подарков с таким названием несколько', 409);
+      if (ambiguous) throw inputError('Enter a TikTok ID: several gifts have this name', 409);
       if (gift) {
-        if (seen.has(gift.id)) throw inputError('Повторяющийся подарок в импорте.');
+        if (seen.has(gift.id)) throw inputError('Duplicate gift in import.');
         const next = { ...gift, name: item.name, coins: item.coins, tiktokId: item.tiktokId || gift.tiktokId };
         if (item.image && (!gift.image || gift.imageAuto)) {
           next.image = item.image;
@@ -438,7 +445,7 @@ class ConfigStore {
         gifts[gifts.indexOf(gift)] = next;
         seen.add(gift.id);
       } else {
-        if (gifts.length >= MAX_GIFTS) throw inputError('В каталоге не может быть больше 250 подарков.', 409);
+        if (gifts.length >= MAX_GIFTS) throw inputError('The catalog cannot exceed 250 gifts.', 409);
         const created = sanitizeGift({ ...item, enabled: false, effect: null, imageAuto: Boolean(item.image) });
         gifts.push(created);
         seen.add(created.id);
@@ -496,33 +503,15 @@ class ConfigStore {
     return matchGift(this.config.gifts, tiktokId, name).gift;
   }
 
-  findEquivalentGiftByCoins(coins) {
-    const value = clampInt(coins, 0, MAX_COINS, 0);
-    if (value <= 0) return null;
-    const tol = value <= 1 ? 0 : value <= 105 ? 1 : value <= 250 ? 2 : 5;
-    let best = null;
-    let bestDiff = Infinity;
-    for (const gift of this.config.gifts) {
-      if (!gift.enabled || !gift.effect || gift.coins <= 0) continue;
-      const diff = Math.abs(gift.coins - value);
-      if (diff <= tol && diff < bestDiff) {
-        best = gift;
-        bestDiff = diff;
-      }
-    }
-    return best;
-  }
-
   applyBalancedPreset(directoryGifts) {
     const byId = new Map((directoryGifts || []).map((g) => [String(g.tiktokId), g]));
     const tiers = [
-      { id: 'rose', tiktokId: '5655', name: 'Rose', coins: 1, effect: 'ball', description: '+1 шар на 20 секунд (и любой подарок за 1 монету)' },
-      { id: 'lollipop', tiktokId: '5657', name: 'Lollipop', coins: 10, effect: 'multiball', description: '+3 шара на 20 секунд (9–11 монет)' },
-      { id: 'doughnut', tiktokId: '5879', name: 'Doughnut', coins: 30, effect: 'speed', description: 'Скорость ×2 на 12 секунд (29–31 монета)' },
-      { id: 'confetti', tiktokId: '5585', name: 'Confetti', coins: 100, effect: 'lightning', description: 'Молния +12 клеток (99–101 монета)' },
-      { id: 'hearts', tiktokId: '5586', name: 'Hearts', coins: 199, effect: 'mega', description: 'Мега-шар на 60 секунд (198–202 монеты)' },
-      { id: 'necklace', tiktokId: '5662', name: 'Necklace', coins: 400, effect: 'bomb', description: 'Бомба 5×5 по лидеру (395–405 монет)' },
-      { id: 'team-crown', tiktokId: '6182', name: 'Team Crown', coins: 1000, effect: 'win', description: 'Мгновенная победа в раунде (995–1005 монет)' }
+      { id: 'rose', tiktokId: '5655', name: 'Rose', coins: 1, effect: 'ball' },
+      { id: 'lollipop', tiktokId: '5657', name: 'Lollipop', coins: 10, effect: 'multiball' },
+      { id: 'doughnut', tiktokId: '5879', name: 'Doughnut', coins: 30, effect: 'speed' },
+      { id: 'confetti', tiktokId: '5585', name: 'Confetti', coins: 100, effect: 'lightning' },
+      { id: 'hearts', tiktokId: '5586', name: 'Hearts', coins: 199, effect: 'mega' },
+      { id: 'necklace', tiktokId: '5662', name: 'Necklace', coins: 400, effect: 'bomb' }
     ];
 
     const gifts = this.config.gifts.slice();

@@ -16,16 +16,16 @@
       <header class="topbar">
         <div class="side">
           <div class="live-row">
-            <span class="live-pill"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+            <span class="live-pill"><span class="live-dot" aria-hidden="true"></span><span id="livePill">ARENA</span></span>
             <span class="meta"><b id="viewerCount">0</b> watching</span>
           </div>
-          <div class="join-box" id="joinHint"></div>
+          <div class="join-box" id="joinHint"><strong>Claim the most territory.</strong><div class="join-line likes-entry">200 likes to join free</div><div class="join-sub join-alternative">Or type <kbd>!join</kbd> in chat</div></div>
           <div class="link-row"><span class="link-dot" aria-hidden="true"></span><span id="linkStatus">Connecting…</span></div>
         </div>
 
         <div class="leaderboard">
           <div class="rank-head">
-            <span id="rankTitle">Territory</span>
+            <span id="rankTitle">Territory leaders</span>
             <span class="in-play"><b id="aliveCount">0</b> in play</span>
           </div>
           <div class="podium">
@@ -37,8 +37,8 @@
 
         <div class="timer-box">
           <span id="pauseLabel" class="pause hidden">Paused</span>
-          <strong id="roundTimer" role="timer" aria-label="Time remaining">05:00</strong>
-          <span class="timer-caption">TIME</span>
+          <strong id="roundTimer" role="timer" aria-label="Time remaining">—:—</strong>
+          <span id="roundFormat" class="timer-caption">Lobby</span>
         </div>
       </header>
 
@@ -47,8 +47,8 @@
           <div id="arenaContainer">
             <canvas id="arenaCanvas" aria-label="Territory game board"></canvas>
             <div class="arena-note" id="arenaHint">
-              <strong>Waiting for players</strong>
-              <span id="emptyHint">Type !join to play</span>
+               <strong>Waiting for the arena</strong>
+               <span id="emptyHint">200 likes to join free</span>
             </div>
             <div class="ready-overlay hidden" id="readyOverlay">
               <div class="ready-card">
@@ -59,7 +59,8 @@
               </div>
             </div>
             <div id="elimToastLayer" aria-live="off"></div>
-            <div class="gift-pop hidden" id="giftAlert"></div>
+            <div class="play-notice hidden" id="playNotice" role="status"></div>
+            <div class="gift-pop hidden" id="giftAlert" role="status"></div>
             <div class="winner-overlay hidden" id="winnerOverlay">
               <div class="winner-card">
                 <div id="winnerReason"></div>
@@ -70,14 +71,14 @@
                 <small id="winnerCountdown"></small>
               </div>
             </div>
-            <div id="pollBanner" class="poll-banner hidden"></div>
+            <div id="controlWarning" class="control-warning hidden" role="status"></div>
           </div>
         </section>
 
         <aside class="gift-shelf" aria-label="Gifts and effects">
-          <div class="shelf-title"><h2>Gifts</h2><span id="giftPage"></span></div>
+           <div class="shelf-title"><h2>Gifts</h2></div>
           <div id="giftViewport"><div id="giftTrack" class="gift-track"></div></div>
-          <div class="shelf-foot">Same-coin gifts<br>work too!</div>
+           <div class="shelf-foot">Optional boosts<br>Free entry</div>
         </aside>
       </div>
 
