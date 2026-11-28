@@ -6,7 +6,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const { ConfigStore, EFFECTS, UPLOADS_DIR, safeImageUrl } = require('./config');
+const { ConfigStore, EFFECTS, DATA_DIR, UPLOADS_DIR, safeImageUrl } = require('./config');
+const POPULAR_GIFTS = require('../shared/tiktok-gifts.json');
+const RUNTIME_STATE_PATH = path.join(DATA_DIR, 'runtime-state.json');
 const { TikFinityClient, DEFAULT_URL } = require('./tikfinity');
 const {
   normalizeTikFinity,
@@ -30,6 +32,16 @@ const logs = [];
 const recentGifts = new Map();
 
 let lastGameState = null;
+let lastGameSnapshot = null;
+let lastSnapshotDiskWrite = 0;
+try {
+  if (fs.existsSync(RUNTIME_STATE_PATH)) {
+    const parsed = JSON.parse(fs.readFileSync(RUNTIME_STATE_PATH, 'utf8'));
+    if (parsed && typeof parsed === 'object' && Date.now() - (parsed.savedAt || 0) < 30 * 60 * 1000) {
+      lastGameSnapshot = parsed;
+    }
+  }
+} catch {}
 let demoSequence = 0;
 let lastTikFinityState = 'offline';
 let lastTikFinityErrorLogAt = 0;
@@ -73,6 +85,7 @@ function publicState() {
     effects: EFFECTS,
     stats: { ...stats },
     gameState: lastGameState,
+    gameSnapshot: lastGameSnapshot,
     logs: logs.slice(-80),
     server: {
       panelUrl: `${serverUrl}/panel`,
@@ -206,7 +219,10 @@ function handleNormalized(event, demoGift = null) {
     const giftConfig = live
       ? (event.final ? store.ensureGiftFromEvent(event.gift) : store.findGiftForEvent(event.gift))
       : demoGift;
-    attachGiftConfig(event, giftConfig);
+    const effectiveConfig = (giftConfig && giftConfig.enabled && giftConfig.effect)
+      ? giftConfig
+      : (live ? store.findEquivalentGiftByCoins(event.gift.coins) : null) || giftConfig;
+    attachGiftConfig(event, effectiveConfig);
     if (key) {
       recentGifts.delete(key);
       pruneRecentGifts(now);
@@ -410,6 +426,27 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { config });
   }
 
+  if (pathname === '/api/gifts/directory' && req.method === 'GET') {
+    return sendJson(res, 200, { gifts: POPULAR_GIFTS });
+  }
+
+  if (pathname === '/api/gifts/load-popular' && req.method === 'POST') {
+    await readBody(req);
+    const entries = POPULAR_GIFTS.map(({ tiktokId, name, coins, image }) => ({ tiktokId, name, coins, image }));
+    const config = store.importGifts(entries);
+    broadcastConfig();
+    pushLog('ok', `Загружен каталог TikTok (${entries.length} подарков с реальными картинками и ID).`);
+    return sendJson(res, 200, { config, added: entries.length });
+  }
+
+  if (pathname === '/api/gifts/apply-balanced' && req.method === 'POST') {
+    await readBody(req);
+    const config = store.applyBalancedPreset(POPULAR_GIFTS);
+    broadcastConfig();
+    pushLog('ok', 'Применён сбалансированный набор подарков (1 / 10 / 30 / 100 / 200 / 400 / 1000 монет).');
+    return sendJson(res, 200, { config });
+  }
+
   if (/^\/api\/gifts\/[^/]+$/.test(pathname) && req.method === 'PATCH') {
     const id = pathname.slice('/api/gifts/'.length);
     const body = await readBody(req);
@@ -486,21 +523,35 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const allowed = new Set([
       'newRound', 'reset', 'pause', 'start', 'pollShow', 'pollHide',
-      'pollResult', 'showHint', 'hideHint', 'sound'
+      'pollResult', 'showHint', 'hideHint', 'sound', 'grantEffect'
     ]);
     if (!allowed.has(body.command)) {
       return sendJson(res, 400, { error: 'Неизвестная команда' });
+    }
+    if (body.command === 'reset') {
+      lastGameSnapshot = null;
+      try { fs.rmSync(RUNTIME_STATE_PATH, { force: true }); } catch {}
     }
     broadcast({ type: 'command', command: body.command, payload: body.payload || {}, at: Date.now() });
     return sendJson(res, 200, { ok: true });
   }
 
   if (pathname === '/api/game-state' && req.method === 'POST') {
-    const body = await readBody(req, 512 * 1024);
+    const body = await readBody(req, 1024 * 1024);
     if (!body.state || typeof body.state !== 'object' || Array.isArray(body.state)) {
       return sendJson(res, 400, { error: 'Нужен объект state' });
     }
     lastGameState = { ...body.state, ts: Date.now() };
+    if (body.snapshot && typeof body.snapshot === 'object' && !Array.isArray(body.snapshot)) {
+      lastGameSnapshot = { ...body.snapshot, savedAt: Date.now() };
+      if (Date.now() - lastSnapshotDiskWrite > 3000) {
+        lastSnapshotDiskWrite = Date.now();
+        try {
+          fs.mkdirSync(DATA_DIR, { recursive: true });
+          fs.writeFileSync(RUNTIME_STATE_PATH, JSON.stringify(lastGameSnapshot), 'utf8');
+        } catch {}
+      }
+    }
     broadcast({ type: 'gameState', state: lastGameState });
     return sendJson(res, 200, { ok: true });
   }

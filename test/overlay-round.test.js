@@ -202,6 +202,37 @@ test('199 + 1 likes add exactly one ball for a live player and none after elimin
   assert.equal(ballsOf(game, player).length, 0);
 });
 
+test('200 likes joins a new viewer into the active round, but eliminated players cannot rejoin via likes', () => {
+  const { game, advance, like } = loadOverlay();
+  advance(5000);
+  like(199);
+  assert.equal(game.getProfileByExternalId(viewer.id), null);
+  like(1);
+  const player = game.getProfileByExternalId(viewer.id);
+  assert.ok(player);
+  assert.equal(game.isProfileAlive(player), true);
+  assert.equal(ballsOf(game, player).length, 1);
+
+  game.eliminatePlayer(player.id);
+  like(200);
+  assert.equal(game.isProfileAlive(player), false);
+  assert.equal(ballsOf(game, player).length, 0);
+});
+
+test('a gift auto-joins a non-eliminated viewer immediately, and win effect ends the round', () => {
+  const { game, advance, gift } = loadOverlay();
+  advance(5000);
+  gift('ball', viewer);
+  const player = game.getProfileByExternalId(viewer.id);
+  assert.ok(player);
+  assert.equal(game.isProfileAlive(player), true);
+  assert.equal(ballsOf(game, player).length, 2);
+
+  gift('win', viewer);
+  assert.equal(game.roundEnded, true);
+  assert.equal(player.wins, 1);
+});
+
 test('an eliminated player’s !join and +1 gift wait until the next launch', () => {
   const { game, player, join, gift, advance, nextRound } = activeOverlay();
   game.eliminatePlayer(player.id);

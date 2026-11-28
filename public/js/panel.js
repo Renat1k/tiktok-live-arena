@@ -37,6 +37,7 @@ let savedGift = null;
 let previewUrl = '';
 let dialogTrigger = null;
 let noticeTimer;
+let giftDirectory = [];
 
 function element(tag, text, className) {
   const el = document.createElement(tag);
@@ -120,6 +121,8 @@ function renderControls() {
   $('settings-save').disabled = $('settings-revert').disabled = drafts.size === 0;
   $('gift-add').disabled = !ready || busy.has('import');
   $('import-button').disabled = !ready || busy.has('import');
+  $('load-popular-gifts').disabled = !ready || busy.has('import');
+  $('apply-balanced-gifts').disabled = !ready || busy.has('import');
   $('gift-fields').disabled = !ready || busy.has('gift');
   $('gift-close').disabled = busy.has('gift');
   const currentGift = savedGift && getGift(savedGift.id);
@@ -183,7 +186,48 @@ function renderRound() {
   }
   const toggle = active && roundPaused() ? 'Продолжить' : 'Пауза';
   if ($('round-toggle').textContent !== toggle) $('round-toggle').textContent = toggle;
+  renderLivePlayers(active ? game.players : []);
   renderControls();
+}
+
+function renderLivePlayers(players) {
+  const list = $('live-players-list');
+  const empty = $('live-players-empty');
+  if (!list || !empty) return;
+  const rows = Array.isArray(players) ? players : [];
+  empty.hidden = rows.length > 0;
+  list.hidden = rows.length === 0;
+  if (!rows.length) { list.replaceChildren(); return; }
+  const items = rows.map((p) => {
+    const li = element('li', null, 'live-player-row');
+    const dot = element('span', null, 'live-player-dot');
+    dot.style.background = p.color || '#888';
+    const info = element('div', null, 'live-player-info');
+    info.append(
+      element('strong', p.name + (p.isBot ? ' 🤖' : '')),
+      element('small', `${p.cells} кл. · ${p.balls} ш.`)
+    );
+    const btns = element('div', null, 'live-player-actions');
+    const acts = [
+      { effect: 'ball', label: '+1', title: 'Выдать +1 шар (20с)' },
+      { effect: 'speed', label: '⚡', title: 'Выдать ускорение ×2' },
+      { effect: 'mega', label: '🔥', title: 'Выдать мега-шар' },
+      { effect: 'bomb', label: '💣', title: 'Сбросить бомбу в лидера' },
+      { effect: 'win', label: '👑', title: 'Засчитать победу в раунде' }
+    ];
+    for (const a of acts) {
+      const b = element('button', a.label, 'mini-grant-btn');
+      b.type = 'button';
+      b.title = a.title;
+      b.dataset.playerId = String(p.id);
+      b.dataset.playerName = p.name;
+      b.dataset.effect = a.effect;
+      btns.append(b);
+    }
+    li.append(dot, info, btns);
+    return li;
+  });
+  list.replaceChildren(...items);
 }
 
 function safeImage(value) {
@@ -522,6 +566,52 @@ function updatePreview() {
   $('gift-preview').replaceChildren(imageTile(previewUrl || safeImage(giftFields.image.value)));
 }
 
+async function ensureGiftDirectory() {
+  if (giftDirectory.length) return;
+  try {
+    const res = await fetch('/api/gifts/directory');
+    const data = await res.json();
+    if (Array.isArray(data?.gifts)) giftDirectory = data.gifts;
+  } catch {}
+}
+
+function renderGiftPicker() {
+  const container = $('gift-picker-list');
+  if (!container) return;
+  const q = ($('gift-picker-search')?.value || '').trim().toLowerCase();
+  const list = giftDirectory.filter((g) => !q || g.name.toLowerCase().includes(q) || String(g.tiktokId).includes(q));
+  container.replaceChildren();
+  if (!list.length) {
+    container.append(element('p', giftDirectory.length ? 'Ничего не найдено' : 'Загрузка списка TikTok…', 'hint'));
+    return;
+  }
+  for (const g of list) {
+    const btn = element('button', null, 'gift-picker-item');
+    btn.type = 'button';
+    btn.title = `${g.name} · ${number.format(g.coins)} мон. · ID ${g.tiktokId}`;
+    const img = element('img');
+    img.src = g.image;
+    img.alt = g.name;
+    img.loading = 'lazy';
+    img.referrerPolicy = 'no-referrer';
+    btn.append(
+      img,
+      element('span', g.name, 'gift-picker-name'),
+      element('span', `◈ ${number.format(g.coins)} · #${g.tiktokId}`, 'gift-picker-meta')
+    );
+    btn.addEventListener('click', () => {
+      setField(giftFields.name, g.name);
+      setField(giftFields.tiktokId, g.tiktokId);
+      setField(giftFields.coins, g.coins);
+      setField(giftFields.image, g.image);
+      $('gift-file').value = '';
+      updatePreview();
+      giftMessage(`Выбран «${g.name}» (ID ${g.tiktokId}, ${number.format(g.coins)} мон.). Выберите эффект и сохраните.`);
+    });
+    container.append(btn);
+  }
+}
+
 function openGift(gift, trigger) {
   savedGift = gift || null;
   dialogTrigger = trigger;
@@ -534,10 +624,12 @@ function openGift(gift, trigger) {
   $('gift-editor-id').hidden = !gift;
   $('gift-test').hidden = !gift;
   $('gift-test').title = gift?.enabled ? 'Отправить сохранённый подарок от имени «Тест подарка»' : 'Сначала включите и сохраните подарок';
+  if ($('gift-picker-search')) $('gift-picker-search').value = '';
   giftMessage('');
   updatePreview();
   renderControls();
   dialog.showModal();
+  ensureGiftDirectory().then(renderGiftPicker);
 }
 
 function verifiedImageFile(file) {
@@ -555,6 +647,7 @@ function fileAsDataUrl(file) {
 }
 
 $('gift-search').addEventListener('input', renderCatalog);
+$('gift-picker-search')?.addEventListener('input', renderGiftPicker);
 $('gift-add').addEventListener('click', (event) => openGift(null, event.currentTarget));
 $('gift-list').addEventListener('click', (event) => {
   const button = event.target.closest('button[data-gift-id]');
@@ -632,6 +725,34 @@ $('gift-test').addEventListener('click', () => {
     await demo('gift', name, { giftId: gift.id, count: 1 });
     giftMessage(`Подарок «${gift.name}» отправлен от имени «${name}».`);
   }, giftMessage);
+});
+
+$('live-players-list')?.addEventListener('click', (event) => {
+  const btn = event.target.closest('button[data-effect]');
+  if (!btn) return;
+  const playerId = Number(btn.dataset.playerId);
+  const playerName = btn.dataset.playerName || 'Игрок';
+  const effect = btn.dataset.effect;
+  run('round', async () => {
+    await command('grantEffect', { playerId, effect, count: 1 });
+    notice(`Выдан эффект «${effects.get(effect)?.label || effect}» игроку ${playerName}.`);
+  });
+});
+
+$('apply-balanced-gifts').addEventListener('click', () => {
+  run('import', async () => {
+    const result = await api('/gifts/apply-balanced', 'POST', {});
+    applyConfig(result.config);
+    notice('Настроены подарки: 1 / 10 / 30 / 100 / 200 / 400 / 1000 монет (+ эквиваленты).');
+  });
+});
+
+$('load-popular-gifts').addEventListener('click', () => {
+  run('import', async () => {
+    const result = await api('/gifts/load-popular', 'POST', {});
+    applyConfig(result.config);
+    notice(`Загружен список популярных подарков TikTok (${result.added} шт.) с ID и иконками.`);
+  });
 });
 
 $('import-button').addEventListener('click', () => $('import-file').click());

@@ -40,11 +40,11 @@ test('settings are clamped and the join command is normalized', () => {
     sound: 'yes'
   });
   assert.equal(settings.roundSeconds, 30);
-  assert.equal(settings.gridCols, 40);
+  assert.equal(settings.gridCols, 60);
   assert.equal(settings.gridRows, 18);
   assert.equal(settings.likesToJoin, 0);
   assert.equal(settings.joinCommand, '!join');
-  assert.equal(settings.showcaseCount, 6);
+  assert.equal(settings.showcaseCount, 8);
   assert.equal(settings.sound, false);
 });
 
@@ -78,6 +78,18 @@ test('coin tiers map to a sensible default effect', () => {
   assert.equal(defaultEffectForCoins(300), 'lightning');
   assert.equal(defaultEffectForCoins(1500), 'mega');
   assert.equal(defaultEffectForCoins(29999), 'steal');
+});
+
+test('coin equivalent matching finds enabled gifts within range (e.g. 99-101 for 100 coins)', () => {
+  const store = new ConfigStore();
+  store.applyBalancedPreset(require('../shared/tiktok-gifts.json'));
+  assert.equal(store.findEquivalentGiftByCoins(1)?.effect, 'ball');
+  assert.equal(store.findEquivalentGiftByCoins(99)?.effect, 'lightning');
+  assert.equal(store.findEquivalentGiftByCoins(101)?.effect, 'lightning');
+  assert.equal(store.findEquivalentGiftByCoins(200)?.effect, 'mega');
+  assert.equal(store.findEquivalentGiftByCoins(399)?.effect, 'bomb');
+  assert.equal(store.findEquivalentGiftByCoins(1000)?.effect, 'win');
+  assert.equal(store.findEquivalentGiftByCoins(55), null);
 });
 
 test('config store persists gifts and settings', () => {

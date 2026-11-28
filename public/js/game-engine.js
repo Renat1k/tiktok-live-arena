@@ -26,8 +26,9 @@ const GAME_MODES = {
 
 // Constants
 const MIN_SURVIVE_CELLS = 1;
-const EXTRA_BALL_TTL_MS = 45000;      // Extra normal ball lives 45s
-const BIG_BALL_TTL_MS = 65000;        // Big ball lives 65s
+const EXTRA_BALL_TTL_MS = 20000;      // Extra normal ball (1-coin gift) lives 20s
+const LIKE_BALL_TTL_MS = 10000;       // Extra ball from 200 likes lives 10s
+const BIG_BALL_TTL_MS = 60000;        // Big ball lives 60s
 const LEADER_BONUS_HOLD_SEC = 10;     // Hold #1 (>=40% map) for 10s -> +1 bonus ball
 const LEADER_MIN_TERRITORY_PCT = 0.4; // Must own at least 40% of arena to become Leader
 const PICKUP_SPAWN_INTERVAL_MS = 18000;
@@ -540,13 +541,13 @@ class TerritoryArenaGame {
     return null;
   }
 
-  createBall(ownerId, x, y, isBig = false, isTemporary = false) {
+  createBall(ownerId, x, y, isBig = false, isTemporary = false, ttlMs = null) {
     const rp = this.roundPlayers.get(ownerId);
     if (isTemporary && (!rp || rp.ballCount >= 8 || this.balls.length >= 100)) return false;
     const angle = Math.random() * Math.PI * 2;
     const speed = this.getBaseSpeed();
     const now = performance.now();
-    const ttl = isBig ? BIG_BALL_TTL_MS : EXTRA_BALL_TTL_MS;
+    const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : (isBig ? BIG_BALL_TTL_MS : EXTRA_BALL_TTL_MS);
 
     const ball = {
       ownerId,
@@ -565,7 +566,7 @@ class TerritoryArenaGame {
     return true;
   }
 
-  spawnBallOnTerritory(ownerId, isBig = false, isTemporary = true) {
+  spawnBallOnTerritory(ownerId, isBig = false, isTemporary = true, ttlMs = null) {
     const ownedCells = [];
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
@@ -578,7 +579,7 @@ class TerritoryArenaGame {
     const y = (pick.r + 0.5) * this.cellSize;
     // Guarantee at least 1 permanent ball if owner somehow has 0 permanent balls
     const hasPermanent = this.balls.some((b) => b.ownerId === ownerId && b.expiresAt === null);
-    return this.createBall(ownerId, x, y, isBig, hasPermanent ? isTemporary : false);
+    return this.createBall(ownerId, x, y, isBig, hasPermanent ? isTemporary : false, ttlMs);
   }
 
   // ----------------------------------------------------------
@@ -660,17 +661,26 @@ class TerritoryArenaGame {
         return this.effectBomb(profile, count);
       case 'steal':
         return this.effectSteal(profile, count) > 0;
+      case 'win':
+        return this.effectWin(profile);
       default:
         return false;
     }
   }
 
-  effectBall(profile, count = 1) {
+  effectWin(profile) {
+    const rp = this.roundPlayers.get(profile.id);
+    if (!rp || !rp.alive || this.roundEnded) return false;
+    this.declareWinner(profile.id, '👑 INSTANT WIN!');
+    return true;
+  }
+
+  effectBall(profile, count = 1, ttlMs = null) {
     const rp = this.roundPlayers.get(profile.id);
     if (!rp || !rp.alive) return;
     let balls = 0;
     for (let i = 0; i < Math.min(5, Math.max(1, count)); i++) {
-      if (this.spawnBallOnTerritory(profile.id, false, true)) balls++;
+      if (this.spawnBallOnTerritory(profile.id, false, true, ttlMs)) balls++;
     }
     if (!balls) return 0;
     const center = this.getTerritoryCentroid(profile.id);
@@ -1776,6 +1786,7 @@ class TerritoryArenaGame {
     ctx.fillStyle = this._fieldGradient;
     ctx.fillRect(0, 0, w, h);
 
+    const territoryStats = new Map();
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
         const ownerId = this.grid[r][c];
@@ -1786,12 +1797,53 @@ class TerritoryArenaGame {
         ctx.fillStyle = profile ? profile.color : '#888';
         ctx.fillRect(x, y, cs, cs);
 
+        let st = territoryStats.get(ownerId);
+        if (!st) {
+          st = { sumR: 0, sumC: 0, count: 0, minC: c, maxC: c, minR: r, maxR: r };
+          territoryStats.set(ownerId, st);
+        }
+        st.sumR += r;
+        st.sumC += c;
+        st.count++;
+        if (c < st.minC) st.minC = c;
+        if (c > st.maxC) st.maxC = c;
+        if (r < st.minR) st.minR = r;
+        if (r > st.maxR) st.maxR = r;
+
         const flashAge = now - this.flashGrid[r][c];
         if (flashAge < 160) {
           ctx.fillStyle = `rgba(255, 255, 255, ${(1 - flashAge / 160) * 0.5})`;
           ctx.fillRect(x, y, cs, cs);
         }
       }
+    }
+
+    // Draw player nickname in the center of their territory when it is large enough
+    for (const [ownerId, st] of territoryStats.entries()) {
+      if (st.count < 14) continue;
+      const rp = this.roundPlayers.get(ownerId);
+      const profile = this.profiles.get(ownerId);
+      if (!rp || !rp.alive || !profile) continue;
+      const boxW = (st.maxC - st.minC + 1) * cs;
+      const boxH = (st.maxR - st.minR + 1) * cs;
+      if (boxW < 54 || boxH < 28) continue;
+
+      const cx = (st.sumC / st.count + 0.5) * cs;
+      const cy = (st.sumR / st.count + 0.5) * cs;
+      const fontSize = Math.max(13, Math.min(26, Math.round(Math.min(boxW * 0.19, boxH * 0.28))));
+      const label = profile.name.length > 12 ? `${profile.name.slice(0, 11)}…` : profile.name;
+
+      ctx.save();
+      ctx.font = `900 ${fontSize}px Nunito, "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.22));
+      ctx.strokeStyle = 'rgba(15, 11, 23, 0.72)';
+      ctx.strokeText(label, cx, cy);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.fillText(label, cx, cy);
+      ctx.restore();
     }
 
     // Draw map pickups (pulsing glowing boxes)
@@ -1870,7 +1922,7 @@ class TerritoryArenaGame {
         }
       }
 
-      const drawR = Math.max(b.radius, b.isBig ? 12 : 7.5);
+      const drawR = Math.max(b.radius * 1.42, b.isBig ? 24 : 15.5);
       ctx.save();
       ctx.globalAlpha = alpha;
 

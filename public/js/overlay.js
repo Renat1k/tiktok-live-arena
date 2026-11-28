@@ -9,13 +9,26 @@ const item = (tag, text, className) => {
 };
 
 const STARTER_BOTS = ['Pip', 'Dot', 'Zig'].map((name) => ({ id: `bot:${name}`, name }));
-const GIFT_LABELS = Object.freeze({ ball: '+1', speed: 'Speed', multiball: '+3', lightning: 'Bolt', freeze: 'Freeze', mega: 'Mega', rain: 'Stars', shield: 'Shield', bomb: 'Blast', steal: 'Steal' });
+const GIFT_LABELS = Object.freeze({
+  ball: '+1 Ball (20s)',
+  speed: 'x2 Speed (12s)',
+  multiball: '+3 Balls (20s)',
+  lightning: '+12 Cells',
+  freeze: 'Freeze 5s',
+  mega: 'Mega Ball',
+  rain: '+20 Cells',
+  shield: 'Shield 15s',
+  bomb: '5×5 Bomb',
+  steal: 'Steal Cells',
+  win: 'INSTANT WIN!'
+});
+const SNAPSHOT_STORAGE_KEY = 'arena_live_snapshot_v1';
 const RANKS = [{ title: 'Territory', interval: 12000 }, { title: 'Top gifters', interval: 8000 }, { title: 'Wins', interval: 8000 }];
 
 function giftArt(gift, effect) {
   const box = item('div', effect.icon || '🎁', 'gift-art');
   box.style.setProperty('--gift-color', /^#[\da-f]{6}$/i.test(effect.accent) ? effect.accent : '#c7b5ff');
-  if (/^https:\/\//i.test(gift.image) || /^\/uploads\/[\w.-]+$/i.test(gift.image)) {
+  if (/^https:\/\//i.test(gift.image) || /^\/(?:uploads|assets)\/[\w./-]+$/i.test(gift.image)) {
     const img = item('img');
     img.alt = '';
     img.addEventListener('error', () => img.remove(), { once: true });
@@ -36,11 +49,13 @@ class BroadcastArena extends TerritoryArenaGame {
     joinLine.append(item('kbd', command), item('span', 'to play'));
     view('joinHint').replaceChildren(joinLine);
     if (settings.joinViaLikes && settings.likesToJoin > 0) {
-      view('joinHint').append(item('small', `${settings.likesToJoin} likes = +1 ball`, 'join-sub'));
+      view('joinHint').append(item('small', `${settings.likesToJoin} ❤️ = join / +1 ball`, 'join-sub'));
     }
     view('joinHint').hidden = settings.showJoinHint === false;
     view('emptyHint').textContent = `Type ${command} to play`;
-    this.gifts = config.gifts.filter((gift) => gift.enabled && gift.effect);
+    this.gifts = config.gifts
+      .filter((gift) => gift.enabled && gift.effect)
+      .sort((a, b) => (a.coins || 0) - (b.coins || 0));
     this.shelfPage ||= 0;
     this.renderShelf();
     clearInterval(this.shelfTimer);
@@ -50,11 +65,13 @@ class BroadcastArena extends TerritoryArenaGame {
         this.renderShelf(true);
       }, settings.showcaseRotateSec * 1000);
     }
-    if (!this.phase) this.startNewRound();
+    if (!this.phase) {
+      if (!this.tryRestoreLocalSnapshot()) this.startNewRound();
+    }
   }
 
   cardsPerPage() {
-    return Math.min(this.settings.showcaseCount || 4, 4, this.gifts.length);
+    return Math.min(this.settings.showcaseCount || 7, 7, this.gifts.length);
   }
 
   renderShelf(animate = false) {
@@ -72,9 +89,14 @@ class BroadcastArena extends TerritoryArenaGame {
       const label = GIFT_LABELS[gift.effect] || 'Gift';
       card.title = `${gift.name} · ${label}`;
       card.setAttribute('aria-label', card.title);
-      const text = item('div');
-      text.append(item('strong', label));
-      if (this.settings.showCoins && gift.coins > 0) text.append(item('small', `◈ ${gift.coins.toLocaleString('en-US')}`));
+      card.style.setProperty('--gift-color', /^#[\da-f]{6}$/i.test(effect.accent) ? effect.accent : '#c7b5ff');
+      const text = item('div', undefined, 'gift-text');
+      const topRow = item('div', undefined, 'gift-card-top');
+      topRow.append(item('strong', gift.name || label));
+      if (this.settings.showCoins && gift.coins > 0) {
+        topRow.append(item('span', `◈${gift.coins.toLocaleString('en-US')}`, 'gift-coins'));
+      }
+      text.append(topRow, item('small', label));
       card.append(giftArt(gift, effect), text);
       return card;
     };
@@ -201,9 +223,23 @@ class BroadcastArena extends TerritoryArenaGame {
     if (!this.settings.joinViaLikes || this.settings.likesToJoin <= 0) return;
     const amount = Math.max(0, Math.floor(Number(count) || 0));
     if (!amount) return;
-    this.likeCredits.set(user.id, Math.min(Number.MAX_SAFE_INTEGER, (this.likeCredits.get(user.id) || 0) + amount));
-    if (this.phase === 'active' && !this.roundEnded && !this.paused) {
-      this.awardLikeBalls(this.getProfileByExternalId(user.id));
+    const threshold = this.settings.likesToJoin;
+    const nextCredits = Math.min(Number.MAX_SAFE_INTEGER, (this.likeCredits.get(user.id) || 0) + amount);
+    this.likeCredits.set(user.id, nextCredits);
+
+    const profile = this.getProfileByExternalId(user.id);
+    const inThisRound = Boolean(profile && this.roundPlayers.has(profile.id));
+    const eliminatedThisRound = inThisRound && !this.roundPlayers.get(profile.id).alive;
+
+    // Auto-join via likes if the viewer is not in this round yet (never rejoin if eliminated!)
+    if (!inThisRound && nextCredits >= threshold) {
+      this.likeCredits.set(user.id, nextCredits - threshold);
+      this.join(user);
+      return;
+    }
+
+    if (!eliminatedThisRound && this.phase === 'active' && !this.roundEnded && !this.paused) {
+      this.awardLikeBalls(profile);
     }
   }
 
@@ -213,7 +249,7 @@ class BroadcastArena extends TerritoryArenaGame {
     const credits = this.likeCredits.get(profile.externalId) || 0;
     const balls = Math.min(5, Math.floor(credits / threshold));
     if (!balls) return;
-    const added = this.effectBall(profile, balls);
+    const added = this.effectBall(profile, balls, LIKE_BALL_TTL_MS);
     if (!added) return;
     this.likeCredits.set(profile.externalId, credits - added * threshold);
   }
@@ -247,7 +283,13 @@ class BroadcastArena extends TerritoryArenaGame {
     if (event.source === 'demo') profile.demoDonations = (profile.demoDonations || 0) + coins;
     else profile.donations += coins;
     if (!gift.enabled || !gift.effect) return;
-    const alive = this.isProfileAlive(profile);
+    const inThisRound = Boolean(profile && this.roundPlayers.has(profile.id));
+    let alive = this.isProfileAlive(profile);
+    // If viewer is not in this round yet (and was NOT eliminated in this round), auto-join them immediately!
+    if (!inThisRound && this.phase === 'active' && !this.roundEnded && !this.paused && this.settings.giftAutoJoin) {
+      const joined = this.addViewer(user, { source: 'gift' });
+      if (joined) alive = this.isProfileAlive(joined);
+    }
     if (!alive && !this.settings.giftAutoJoin && gift.effect !== 'steal') {
       this.showGiftAlert(gift, user, this.getEffectMeta(gift.effect), event.count, 'Type !join first');
       return;
@@ -312,7 +354,136 @@ class BroadcastArena extends TerritoryArenaGame {
     view('elimToastLayer').replaceChildren();
     view('giftAlert').classList.add('hidden');
     this.showPoll('pollHide', {});
+    try { window.localStorage?.removeItem(SNAPSHOT_STORAGE_KEY); } catch {}
     this.startNewRound();
+  }
+
+  serializeSnapshot() {
+    if (!this.phase) return null;
+    const now = performance.now();
+    return {
+      v: 1,
+      roundNumber: this.roundNumber,
+      phase: this.phase,
+      readyMs: this.readyMs,
+      timeLeftSec: this.timeLeftSec,
+      roundDurationSec: this.roundDurationSec,
+      soloOvertime: this.soloOvertime,
+      roundEnded: this.roundEnded,
+      paused: this.paused,
+      cols: this.cols,
+      rows: this.rows,
+      grid: this.grid,
+      nextPlayerId: this.nextPlayerId,
+      colorIndex: this.colorIndex,
+      lastWinnerId: this.lastWinnerId,
+      profiles: [...this.profiles.values()].map((p) => ({
+        id: p.id, externalId: p.externalId, name: p.name, color: p.color,
+        avatarUrl: p.avatarUrl, fallbackAvatarUrl: p.fallbackAvatarUrl,
+        isBot: Boolean(p.isBot), wins: p.wins || 0, donations: p.donations || 0,
+        demoDonations: p.demoDonations || 0, streak: p.streak || 0
+      })),
+      roundPlayers: [...this.roundPlayers.values()].map((rp) => ({
+        id: rp.id, cells: rp.cells, alive: rp.alive, ballCount: rp.ballCount,
+        speedBoostRem: Math.max(0, (rp.speedBoostUntil || 0) - now),
+        frozenRem: Math.max(0, (rp.frozenUntil || 0) - now),
+        shieldRem: Math.max(0, (rp.shieldUntil || 0) - now)
+      })),
+      balls: this.balls.map((b) => ({
+        ownerId: b.ownerId,
+        cx: b.x / (this.cellSize || 1),
+        cy: b.y / (this.cellSize || 1),
+        vx: b.vx / (this.cellSize || 1),
+        vy: b.vy / (this.cellSize || 1),
+        isBig: Boolean(b.isBig),
+        expiresRem: b.expiresAt !== null ? Math.max(500, b.expiresAt - now) : null
+      })),
+      participants: [...(this.participants?.entries() || [])],
+      nextPlayers: [...(this.nextPlayers?.entries() || [])],
+      likeCredits: [...(this.likeCredits?.entries() || [])]
+    };
+  }
+
+  restoreSnapshot(snap) {
+    if (!snap || snap.v !== 1 || !Array.isArray(snap.grid) || !snap.cols || !snap.rows) return false;
+    const now = performance.now();
+    this.cols = snap.cols;
+    this.rows = snap.rows;
+    this.roundNumber = Number(snap.roundNumber) || 1;
+    this.phase = snap.phase || 'active';
+    this.readyMs = Number(snap.readyMs) || 0;
+    this.roundDurationSec = Number(snap.roundDurationSec) || this.settings.roundSeconds;
+    this.timeLeftSec = Number.isFinite(snap.timeLeftSec) ? snap.timeLeftSec : this.roundDurationSec;
+    this.soloOvertime = Boolean(snap.soloOvertime);
+    this.roundEnded = Boolean(snap.roundEnded);
+    this.paused = Boolean(snap.paused);
+    this.nextPlayerId = Number(snap.nextPlayerId) || 1;
+    this.colorIndex = Number(snap.colorIndex) || 0;
+    this.lastWinnerId = snap.lastWinnerId ?? null;
+
+    this.grid = snap.grid.map((row) => row.slice());
+    this.flashGrid = Array.from({ length: this.rows }, () => Array(this.cols).fill(0));
+    this.resizeCanvas();
+
+    this.profiles.clear();
+    for (const p of (snap.profiles || [])) {
+      const avatarImg = new Image();
+      avatarImg.addEventListener('error', () => {
+        if (p.fallbackAvatarUrl && avatarImg.src !== p.fallbackAvatarUrl) avatarImg.src = p.fallbackAvatarUrl;
+      }, { once: true });
+      avatarImg.src = p.avatarUrl || p.fallbackAvatarUrl || '';
+      this.profiles.set(p.id, { ...p, avatarImg });
+    }
+
+    this.roundPlayers.clear();
+    for (const rp of (snap.roundPlayers || [])) {
+      this.roundPlayers.set(rp.id, {
+        id: rp.id, cells: rp.cells, alive: rp.alive, ballCount: rp.ballCount,
+        speedBoostUntil: rp.speedBoostRem > 0 ? now + rp.speedBoostRem : 0,
+        frozenUntil: rp.frozenRem > 0 ? now + rp.frozenRem : 0,
+        shieldUntil: rp.shieldRem > 0 ? now + rp.shieldRem : 0
+      });
+    }
+
+    const cs = this.cellSize;
+    this.balls = (snap.balls || []).map((b) => ({
+      ownerId: b.ownerId,
+      x: b.cx * cs,
+      y: b.cy * cs,
+      vx: b.vx * cs,
+      vy: b.vy * cs,
+      radius: this.getBallRadius(b.isBig),
+      isBig: Boolean(b.isBig),
+      expiresAt: b.expiresRem !== null && b.expiresRem !== undefined ? now + b.expiresRem : null,
+      trail: []
+    }));
+
+    this.participants = new Map(snap.participants || []);
+    this.nextPlayers = new Map(snap.nextPlayers || []);
+    this.likeCredits = new Map(snap.likeCredits || []);
+    view('readyOverlay').classList.toggle('hidden', this.phase !== 'countdown');
+    view('winnerOverlay').classList.toggle('hidden', !this.roundEnded);
+    this.updateTimerDisplay();
+    this.refreshUI();
+    return true;
+  }
+
+  saveLocalSnapshot() {
+    try {
+      const snap = this.serializeSnapshot();
+      if (snap) window.localStorage?.setItem(SNAPSHOT_STORAGE_KEY, JSON.stringify(snap));
+    } catch {}
+  }
+
+  tryRestoreLocalSnapshot() {
+    try {
+      const raw = window.localStorage?.getItem(SNAPSHOT_STORAGE_KEY);
+      if (!raw) return false;
+      const snap = JSON.parse(raw);
+      return this.restoreSnapshot(snap);
+    } catch {
+      return false;
+    }
   }
 
   handleEvent(event) {
@@ -353,6 +524,13 @@ class BroadcastArena extends TerritoryArenaGame {
     if (['pollShow', 'pollHide', 'pollResult'].includes(command)) this.showPoll(command, payload);
     if (command === 'sound') this.sound.enabled = payload.enabled === true;
     if (command === 'showHint' || command === 'hideHint') view('joinHint').hidden = command === 'hideHint';
+    if (command === 'grantEffect' && this.phase === 'active' && !this.roundEnded) {
+      const profile = this.profiles.get(Number(payload.playerId));
+      if (profile && this.isProfileAlive(profile)) {
+        this.applyEffect(payload.effect || 'ball', profile, Number(payload.count) || 1);
+        this.refreshUI();
+      }
+    }
     this.reportState();
   }
 
@@ -379,18 +557,27 @@ class BroadcastArena extends TerritoryArenaGame {
     if (type === 'elim') this.showEventToast(null, `${author} is out`, 'elim');
   }
 
-  renderPodium() {
-    const ranks = RANKS[this.rankIndex || 0];
-    view('rankTitle').textContent = ranks.title;
-    let ranked;
-    if (!this.rankIndex) {
-      ranked = this.getAlivePlayers().map((player) => ({ profile: this.profiles.get(player.id), value: player.cells }));
-    } else {
-      ranked = [...this.profiles.values()].filter((profile) => !profile.isBot).map((profile) => ({
-        profile,
-        value: this.rankIndex === 1 ? profile.donations + (live ? 0 : profile.demoDonations || 0) : profile.wins
-      })).filter((entry) => entry.value > 0);
+  getRankEntries(index) {
+    if (!index) {
+      return this.getAlivePlayers().map((player) => ({ profile: this.profiles.get(player.id), value: player.cells }));
     }
+    return [...this.profiles.values()].filter((profile) => !profile.isBot).map((profile) => ({
+      profile,
+      value: index === 1 ? profile.donations + (live ? 0 : profile.demoDonations || 0) : profile.wins
+    })).filter((entry) => entry.value > 0);
+  }
+
+  renderPodium() {
+    let idx = this.rankIndex || 0;
+    let ranked = this.getRankEntries(idx);
+    // Skip empty Wins / Top gifters tabs so active Territory leaders stay visible
+    if (idx !== 0 && ranked.length === 0) {
+      idx = 0;
+      this.rankIndex = 0;
+      ranked = this.getRankEntries(0);
+    }
+    const ranks = RANKS[idx];
+    view('rankTitle').textContent = ranks.title;
     ranked.sort((a, b) => b.value - a.value || a.profile.id - b.profile.id);
     const emptyNames = ['Open', '—', '—'];
     [1, 2, 3].forEach((slot, index) => {
@@ -409,7 +596,7 @@ class BroadcastArena extends TerritoryArenaGame {
           avatar.append(img);
         }
       }
-      view(`name${slot}`).textContent = profile?.name || emptyNames[this.rankIndex || 0];
+      view(`name${slot}`).textContent = profile?.name || emptyNames[idx];
       view(`stat${slot}`).textContent = player ? player.value.toLocaleString('en-US') : '';
     });
   }
@@ -425,16 +612,32 @@ class BroadcastArena extends TerritoryArenaGame {
   renderTerritoryBar() {}
 
   async reportState() {
-    if (!this.connected || this.reporting) return;
+    if (!this.connected || this.reporting || (typeof document !== 'undefined' && document.hidden)) return;
     this.reporting = true;
+    const now = performance.now();
+    const includeSnapshot = !this._lastSnapSentAt || now - this._lastSnapSentAt > 2000;
+    const snapshot = includeSnapshot ? this.serializeSnapshot() : undefined;
+    if (includeSnapshot && snapshot) {
+      this._lastSnapSentAt = now;
+      this.saveLocalSnapshot();
+    }
     try {
       await fetch('/api/game-state', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: {
-          roundNumber: this.roundNumber, timeLeftSec: Math.ceil((this.phase === 'countdown' ? this.readyMs / 1000 : this.timeLeftSec)),
-          phase: this.roundEnded ? 'ended' : this.phase, queueLength: this.nextPlayers.size,
-          paused: this.paused, roundEnded: this.roundEnded, aliveCount: this.getAlivePlayers().length
-        } }), signal: AbortSignal.timeout(2000)
+        body: JSON.stringify({
+          state: {
+            roundNumber: this.roundNumber, timeLeftSec: Math.ceil((this.phase === 'countdown' ? this.readyMs / 1000 : this.timeLeftSec)),
+            phase: this.roundEnded ? 'ended' : this.phase, queueLength: this.nextPlayers.size,
+            paused: this.paused, roundEnded: this.roundEnded, aliveCount: this.getAlivePlayers().length,
+            players: this.getAlivePlayers()
+              .sort((a, b) => b.cells - a.cells)
+              .map((rp) => {
+                const p = this.profiles.get(rp.id);
+                return { id: rp.id, name: p?.name || 'Player', color: p?.color || '#888', cells: rp.cells, balls: rp.ballCount, isBot: Boolean(p?.isBot) };
+              })
+          },
+          snapshot
+        }), signal: AbortSignal.timeout(4000)
       });
     } catch {} finally { this.reporting = false; }
   }
@@ -486,6 +689,7 @@ game.nextPlayers = new Map();
 game.participants = new Map();
 game.waitingGifts = [];
 window.addEventListener('pointerdown', () => { if (game.sound.enabled) game.sound.ensureCtx(); });
+window.addEventListener('beforeunload', () => game.saveLocalSnapshot());
 const events = new EventSource('/api/events');
 let desktop = false;
 let live = false;
@@ -499,6 +703,7 @@ events.addEventListener('message', ({ data }) => {
     case 'hello':
       game.connected = true;
       game.setEffects(message.effects);
+      if (!game.phase && message.gameSnapshot) game.restoreSnapshot(message.gameSnapshot);
       game.applyConfig(message.config);
       game.setViewerCount(message.stats?.viewers);
       desktop = message.tikfinity?.state === 'connected';

@@ -68,6 +68,11 @@
           <button class="button primary" type="button" data-command="newRound" disabled>Новый раунд</button>
           <button class="button plain" type="button" data-command="reset" disabled>Сбросить игру</button>
         </div>
+        <div class="live-roster-wrap">
+          <div class="live-roster-head"><span>Игроки в бою (ручная выдача)</span></div>
+          <ul class="live-roster" id="live-players-list"></ul>
+          <p class="hint" id="live-players-empty">На арене пока нет игроков.</p>
+        </div>
       </section>
 
       <section class="station" id="demo" aria-labelledby="demo-title">
@@ -107,9 +112,11 @@
       <div class="section-heading">
         <h2 class="sticker yellow" id="catalog-title">Каталог подарков</h2>
         <div class="actions">
+          <button class="button primary" id="apply-balanced-gifts" type="button" disabled>🎯 Набор 1–1000 мон.</button>
+          <button class="button lavender" id="load-popular-gifts" type="button" disabled>✨ Все 93 подарка</button>
           <button class="button" id="import-button" type="button" disabled>Импорт JSON</button>
           <input id="import-file" type="file" accept=".json,application/json" hidden>
-          <button class="button primary" id="gift-add" type="button" disabled>+ Добавить подарок</button>
+          <button class="button" id="gift-add" type="button" disabled>+ Добавить</button>
         </div>
       </div>
       <p class="hint">Подарки из эфира появятся здесь автоматически. Новые подарки не запускают эффект, пока вы его не назначите и не включите подарок. Импорт добавляет данные, не меняя назначения.</p>
@@ -134,23 +141,23 @@
               <h3>Поле и раунд</h3>
               <label class="field">Раунд, сек. <input name="roundSeconds" type="number" min="30" max="3600" required></label>
               <label class="field">Скорость <input name="speed" type="number" min="0.5" max="2.5" step="any" required></label>
-              <label class="field">Столбцы <input name="gridCols" type="number" min="14" max="40" required></label>
-              <label class="field">Строки <input name="gridRows" type="number" min="18" max="48" required></label>
-              <p class="hint">Для кадра без пустых полей: 24 × 40. Изменение сетки применится в следующем раунде.</p>
+              <label class="field">Столбцы <input name="gridCols" type="number" min="14" max="60" required></label>
+              <label class="field">Строки <input name="gridRows" type="number" min="18" max="80" required></label>
+              <p class="hint">Рекомендуется 27 × 40 (или 36 × 54 / 45 × 68 при большом онлайне). Применится в следующем раунде.</p>
               <label class="field">Следующий раунд через, сек. <input name="autoNextRoundSec" type="number" min="3" max="60" required></label>
-              <label class="field">Лимит игроков <input name="maxPlayers" type="number" min="2" max="40" required></label>
+              <label class="field">Лимит игроков <input name="maxPlayers" type="number" min="2" max="60" required></label>
             </div>
             <div class="settings-group">
               <h3>Вход в игру</h3>
               <label class="field">Команда в чате <input name="joinCommand" maxlength="24" autocomplete="off" required></label>
-              <label class="field">Лайков за +1 шар <input name="likesToJoin" type="number" min="0" max="100000" required></label>
-              <label class="check"><input name="joinViaLikes" type="checkbox">Давать шары за лайки активным игрокам</label>
+              <label class="field">Лайков за вход / +1 шар <input name="likesToJoin" type="number" min="0" max="100000" required></label>
+              <label class="check"><input name="joinViaLikes" type="checkbox">Вход и +1 шар за лайки (кроме выбывших)</label>
               <label class="check"><input name="giftAutoJoin" type="checkbox">Вход по подарку</label>
               <label class="check"><input name="showJoinHint" type="checkbox">Подсказка для входа</label>
             </div>
             <div class="settings-group">
               <h3>Оверлей</h3>
-              <label class="field">Подарков на странице витрины <input name="showcaseCount" type="number" min="1" max="4" required></label>
+              <label class="field">Подарков на витрине <input name="showcaseCount" type="number" min="1" max="8" required></label>
               <label class="field">Смена витрины, сек. <input name="showcaseRotateSec" type="number" min="2" max="60" required></label>
               <label class="check"><input name="showCoins" type="checkbox">Показывать цены</label>
               <label class="check"><input name="giftAlerts" type="checkbox">Оповещения о подарках</label>
@@ -184,6 +191,14 @@
       </div>
       <fieldset id="gift-fields">
         <legend class="sr-only">Параметры подарка</legend>
+        <div class="gift-picker" id="gift-picker-section">
+          <div class="gift-picker-head">
+            <label class="field">Выбрать из списка подарков TikTok (реальные ID и картинки)
+              <input id="gift-picker-search" type="search" placeholder="Поиск: Rose, Galaxy, Lion, Doughnut…" autocomplete="off">
+            </label>
+          </div>
+          <div class="gift-picker-grid" id="gift-picker-list" role="listbox" aria-label="Подарки TikTok"></div>
+        </div>
         <div class="editor-grid">
           <label class="field">Название <input name="name" maxlength="40" required autofocus></label>
           <label class="field">ID TikTok <input name="tiktokId" maxlength="40" autocomplete="off" placeholder="Можно оставить пустым"></label>

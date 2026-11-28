@@ -20,7 +20,7 @@ const MAX_COINS = 10000000;
 
 const DEFAULT_SETTINGS = {
   roundSeconds: 300,
-  gridCols: 24,
+  gridCols: 27,
   gridRows: 40,
   speed: 1,
   sound: false,
@@ -29,7 +29,7 @@ const DEFAULT_SETTINGS = {
   giftAutoJoin: true,
   joinCommand: '!join',
   maxPlayers: 24,
-  showcaseCount: 4,
+  showcaseCount: 7,
   showcaseRotateSec: 6,
   chatHeight: 300,
   showCoins: true,
@@ -43,13 +43,13 @@ const SEED_GIFTS = [
     id: 'rose',
     name: 'Rose',
     coins: 1,
-    image: '',
+    image: 'https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/eba3a9bb85c33e017f3648eaf88d7189~tplv-obj.png',
     effect: 'ball',
     description: '+1 шар на 45 секунд',
     enabled: true,
     auto: false,
     tiktokId: '',
-    imageAuto: false,
+    imageAuto: true,
     lastSeenAt: 0,
     createdAt: 0
   },
@@ -57,13 +57,13 @@ const SEED_GIFTS = [
     id: 'doughnut',
     name: 'Doughnut',
     coins: 30,
-    image: '',
+    image: 'https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/4e7ad6bdf0a1d860c538f38026d4e812~tplv-obj.png',
     effect: 'speed',
     description: 'Ускоряет шары игрока вдвое на 12 секунд',
     enabled: true,
     auto: false,
     tiktokId: '',
-    imageAuto: false,
+    imageAuto: true,
     lastSeenAt: 0,
     createdAt: 0
   },
@@ -71,13 +71,13 @@ const SEED_GIFTS = [
     id: 'lion',
     name: 'Lion',
     coins: 29999,
-    image: '',
+    image: 'https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/4fb89af2082a290b37d704e20f4fe729~tplv-obj.png',
     effect: 'steal',
     description: 'Переносит до 24 клеток лидера игроку',
     enabled: true,
     auto: false,
     tiktokId: '',
-    imageAuto: false,
+    imageAuto: true,
     lastSeenAt: 0,
     createdAt: 0
   }
@@ -174,12 +174,12 @@ function sanitizeSettings(input = {}) {
   }
 
   settings.roundSeconds = clampInt(settings.roundSeconds, 30, 3600, DEFAULT_SETTINGS.roundSeconds);
-  settings.gridCols = clampInt(settings.gridCols, 14, 40, DEFAULT_SETTINGS.gridCols);
-  settings.gridRows = clampInt(settings.gridRows, 18, 48, DEFAULT_SETTINGS.gridRows);
+  settings.gridCols = clampInt(settings.gridCols, 14, 60, DEFAULT_SETTINGS.gridCols);
+  settings.gridRows = clampInt(settings.gridRows, 18, 80, DEFAULT_SETTINGS.gridRows);
   settings.speed = clampNumber(settings.speed, 0.5, 2.5, DEFAULT_SETTINGS.speed);
   settings.likesToJoin = clampInt(settings.likesToJoin, 0, 100000, DEFAULT_SETTINGS.likesToJoin);
-  settings.maxPlayers = clampInt(settings.maxPlayers, 2, 40, DEFAULT_SETTINGS.maxPlayers);
-  settings.showcaseCount = clampInt(settings.showcaseCount, 1, 6, DEFAULT_SETTINGS.showcaseCount);
+  settings.maxPlayers = clampInt(settings.maxPlayers, 2, 60, DEFAULT_SETTINGS.maxPlayers);
+  settings.showcaseCount = clampInt(settings.showcaseCount, 1, 8, DEFAULT_SETTINGS.showcaseCount);
   settings.showcaseRotateSec = clampInt(settings.showcaseRotateSec, 2, 60, DEFAULT_SETTINGS.showcaseRotateSec);
   settings.chatHeight = Math.min(560, Math.max(120, Math.trunc(settings.chatHeight)));
   settings.autoNextRoundSec = clampInt(settings.autoNextRoundSec, 3, 60, DEFAULT_SETTINGS.autoNextRoundSec);
@@ -494,6 +494,69 @@ class ConfigStore {
     const tiktokId = cleanTikTokId(eventGift.tiktokId);
     const name = cleanText(eventGift.name, 40);
     return matchGift(this.config.gifts, tiktokId, name).gift;
+  }
+
+  findEquivalentGiftByCoins(coins) {
+    const value = clampInt(coins, 0, MAX_COINS, 0);
+    if (value <= 0) return null;
+    const tol = value <= 1 ? 0 : value <= 105 ? 1 : value <= 250 ? 2 : 5;
+    let best = null;
+    let bestDiff = Infinity;
+    for (const gift of this.config.gifts) {
+      if (!gift.enabled || !gift.effect || gift.coins <= 0) continue;
+      const diff = Math.abs(gift.coins - value);
+      if (diff <= tol && diff < bestDiff) {
+        best = gift;
+        bestDiff = diff;
+      }
+    }
+    return best;
+  }
+
+  applyBalancedPreset(directoryGifts) {
+    const byId = new Map((directoryGifts || []).map((g) => [String(g.tiktokId), g]));
+    const tiers = [
+      { id: 'rose', tiktokId: '5655', name: 'Rose', coins: 1, effect: 'ball', description: '+1 шар на 20 секунд (и любой подарок за 1 монету)' },
+      { id: 'lollipop', tiktokId: '5657', name: 'Lollipop', coins: 10, effect: 'multiball', description: '+3 шара на 20 секунд (9–11 монет)' },
+      { id: 'doughnut', tiktokId: '5879', name: 'Doughnut', coins: 30, effect: 'speed', description: 'Скорость ×2 на 12 секунд (29–31 монета)' },
+      { id: 'confetti', tiktokId: '5585', name: 'Confetti', coins: 100, effect: 'lightning', description: 'Молния +12 клеток (99–101 монета)' },
+      { id: 'hearts', tiktokId: '5586', name: 'Hearts', coins: 199, effect: 'mega', description: 'Мега-шар на 60 секунд (198–202 монеты)' },
+      { id: 'necklace', tiktokId: '5662', name: 'Necklace', coins: 400, effect: 'bomb', description: 'Бомба 5×5 по лидеру (395–405 монет)' },
+      { id: 'team-crown', tiktokId: '6182', name: 'Team Crown', coins: 1000, effect: 'win', description: 'Мгновенная победа в раунде (995–1005 монет)' }
+    ];
+
+    const gifts = this.config.gifts.slice();
+    // Disable old starter Lion (29,999) so the showcase highlights the 1–1000 coin ladder cleanly
+    for (let i = 0; i < gifts.length; i++) {
+      if (gifts[i].id === 'lion') gifts[i] = { ...gifts[i], enabled: false };
+    }
+
+    for (const tier of tiers) {
+      const ref = byId.get(tier.tiktokId);
+      const image = ref?.image || '';
+      const existingIdx = gifts.findIndex((g) =>
+        g.id === tier.id ||
+        (g.tiktokId && g.tiktokId === tier.tiktokId) ||
+        g.name.toLowerCase() === tier.name.toLowerCase()
+      );
+      const entry = sanitizeGift({
+        id: existingIdx >= 0 ? gifts[existingIdx].id : tier.id,
+        tiktokId: tier.tiktokId,
+        name: tier.name,
+        coins: tier.coins,
+        image: image || (existingIdx >= 0 ? gifts[existingIdx].image : ''),
+        effect: tier.effect,
+        description: tier.description,
+        enabled: true,
+        auto: false,
+        imageAuto: true
+      });
+      if (existingIdx >= 0) gifts[existingIdx] = entry;
+      else gifts.push(entry);
+    }
+
+    this.commitGifts(gifts);
+    return this.snapshot();
   }
 }
 
