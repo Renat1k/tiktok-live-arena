@@ -122,23 +122,21 @@ function leaveOnly(game, survivor) {
 
 function stealScenario() {
   const overlay = activeOverlay();
-  const { game } = overlay;
-  const target = game.profiles.get(game.getAlivePlayers()[0].id);
+  const { game, join } = overlay;
+  join({ id: 'rival', name: 'Rival' });
+  const target = game.getProfileByExternalId('rival');
   leaveOnly(game, target);
   return { ...overlay, target, targetCells: cellsOf(game, target.id) };
 }
 
-test('bots fill only an empty round and are not shown in the ready roster', () => {
+test('an empty round launches cleanly with zero bots', () => {
   const empty = loadOverlay();
   assert.equal(empty.game.phase, 'countdown');
   assert.equal(String(empty.element('readyCount').textContent), '5');
   assert.deepEqual(empty.element('readyPlayers').children, []);
-  assert.match(empty.element('readySummary').textContent, /3 bots will fill/);
   empty.advance(5000);
-  assert.deepEqual(
-    Array.from(empty.game.getAlivePlayers(), ({ id }) => empty.game.profiles.get(id).name).sort(),
-    [...botNames].sort()
-  );
+  assert.equal(empty.game.phase, 'active');
+  assert.equal(empty.game.getAlivePlayers().length, 0);
 
   const { game, element, advance, join } = loadOverlay();
   join();
@@ -162,23 +160,23 @@ test('bots fill only an empty round and are not shown in the ready roster', () =
   assert.equal(game.nextPlayers.size, 0);
 });
 
-test('bots are not carried into the next round after a viewer joins', () => {
-  const { game, advance, join, nextRound, element } = loadOverlay();
-  advance(5000);
-  assert.equal(game.getAlivePlayers().filter(({ id }) => game.profiles.get(id).isBot).length, 3);
-  join();
-  nextRound();
-  assert.deepEqual(element('readyPlayers').children.map(({ textContent }) => textContent), ['Mila']);
-  assert.equal([...game.nextPlayers.values()].filter(({ id }) => id.startsWith('bot:')).length, 0);
-  advance(5000);
-  assert.equal(game.getAlivePlayers().filter(({ id }) => game.profiles.get(id).isBot).length, 0);
-  assert.equal(game.getAlivePlayers().filter(({ id }) => !game.profiles.get(id).isBot).length, 1);
+test('removePlayer command removes a player, their cells, and balls from the arena', () => {
+  const { game, player } = activeOverlay();
+  assert.equal(game.isProfileAlive(player), true);
+  assert.ok(cellsOf(game, player.id).length > 0);
+  game.handleCommand('removePlayer', { playerId: player.id });
+  assert.equal(game.isProfileAlive(player), false);
+  assert.equal(cellsOf(game, player.id).length, 0);
+  assert.equal(ballsOf(game, player).length, 0);
+  assert.equal(game.participants.has(viewer.id), false);
 });
 
 test('a late opponent rejoining solo overtime restores a short timer', () => {
-  const { game, advance } = loadOverlay();
+  const { game, advance, join } = loadOverlay();
   advance(5000);
-  leaveOnly(game, game.profiles.get(game.getAlivePlayers()[0].id));
+  join({ id: 'first', name: 'First' });
+  const first = game.getProfileByExternalId('first');
+  leaveOnly(game, first);
   game.timeLeftSec = 0;
   game.soloOvertime = true;
   game.addViewer({ id: 'late-player', name: 'Late' });
@@ -313,9 +311,8 @@ test('a lone player keeps playing at zero and wins only after claiming the full 
 });
 
 test('the timer picks the player with the most cells when multiple players remain', () => {
-  const { game, player, element, advance, gift } = activeOverlay();
-  const bot = game.profiles.get(game.getAlivePlayers()[0].id);
-  gift('ball', { id: bot.externalId, name: bot.name });
+  const { game, player, element, advance, join } = activeOverlay();
+  join({ id: 'rival', name: 'Rival' });
   const [cell] = cellsOf(game, null);
   game.assignCell(...cell, player.id, game.lastTime, false);
   game.timeLeftSec = 0.01;

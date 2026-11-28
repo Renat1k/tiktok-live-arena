@@ -523,7 +523,7 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const allowed = new Set([
       'newRound', 'reset', 'pause', 'start', 'pollShow', 'pollHide',
-      'pollResult', 'showHint', 'hideHint', 'sound', 'grantEffect'
+      'pollResult', 'showHint', 'hideHint', 'sound', 'grantEffect', 'removePlayer'
     ]);
     if (!allowed.has(body.command)) {
       return sendJson(res, 400, { error: 'Неизвестная команда' });

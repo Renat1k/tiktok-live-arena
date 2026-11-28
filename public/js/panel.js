@@ -213,10 +213,11 @@ function renderLivePlayers(players) {
       { effect: 'speed', label: '⚡', title: 'Выдать ускорение ×2' },
       { effect: 'mega', label: '🔥', title: 'Выдать мега-шар' },
       { effect: 'bomb', label: '💣', title: 'Сбросить бомбу в лидера' },
-      { effect: 'win', label: '👑', title: 'Засчитать победу в раунде' }
+      { effect: 'win', label: '👑', title: 'Засчитать победу в раунде' },
+      { effect: '__remove__', label: '✕', title: 'Удалить игрока с арены', danger: true }
     ];
     for (const a of acts) {
-      const b = element('button', a.label, 'mini-grant-btn');
+      const b = element('button', a.label, a.danger ? 'mini-grant-btn is-danger' : 'mini-grant-btn');
       b.type = 'button';
       b.title = a.title;
       b.dataset.playerId = String(p.id);
@@ -734,6 +735,11 @@ $('live-players-list')?.addEventListener('click', (event) => {
   const playerName = btn.dataset.playerName || 'Игрок';
   const effect = btn.dataset.effect;
   run('round', async () => {
+    if (effect === '__remove__') {
+      await command('removePlayer', { playerId });
+      notice(`Игрок ${playerName} удалён с арены.`);
+      return;
+    }
     await command('grantEffect', { playerId, effect, count: 1 });
     notice(`Выдан эффект «${effects.get(effect)?.label || effect}» игроку ${playerName}.`);
   });

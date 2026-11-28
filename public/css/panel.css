@@ -311,3 +311,12 @@ dialog::backdrop { background: rgb(39 33 57 / .52); }
 .mini-grant-btn:hover {
   background: #fef08a;
 }
+.mini-grant-btn.is-danger {
+  border-color: #dc2626;
+  color: #dc2626;
+  background: #fef2f2;
+}
+.mini-grant-btn.is-danger:hover {
+  background: #dc2626;
+  color: #fff;
+}

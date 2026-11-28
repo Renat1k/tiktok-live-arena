@@ -160,12 +160,8 @@ class BroadcastArena extends TerritoryArenaGame {
     const waiting = [...this.nextPlayers.values()];
     this.nextPlayers.clear();
     view('readyOverlay').classList.add('hidden');
-    if (!waiting.length) {
-      for (const user of STARTER_BOTS) this.addViewer(user, { silent: true, isBot: true });
-    } else {
-      for (const user of waiting) {
-        if (!this.addViewer(user, { silent: true })) this.queuePlayer(user);
-      }
+    for (const user of waiting) {
+      if (!this.addViewer(user, { silent: true })) this.queuePlayer(user);
     }
     this.flushWaitingGifts();
     this.flushLikeBonuses();
@@ -195,7 +191,7 @@ class BroadcastArena extends TerritoryArenaGame {
     const queue = players.length > shown.length ? ` · ${players.length - shown.length} in queue` : '';
     view('readySummary').textContent = shown.length
       ? `${shown.length} ready${shown.length > 6 ? ` · +${shown.length - 6} more` : ''}${queue}`
-      : '3 bots will fill the arena if nobody joins';
+      : 'Type !join or send 200 ❤️ to play';
   }
 
   queuePlayer(user) {
@@ -531,7 +527,34 @@ class BroadcastArena extends TerritoryArenaGame {
         this.refreshUI();
       }
     }
+    if (command === 'removePlayer') {
+      this.removePlayerFromArena(Number(payload.playerId));
+    }
     this.reportState();
+  }
+
+  removePlayerFromArena(playerId) {
+    const profile = this.profiles.get(playerId);
+    if (!profile) return;
+    // Clear all cells owned by this player
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        if (this.grid[r][c] === playerId) this.grid[r][c] = null;
+      }
+    }
+    this.balls = this.balls.filter((b) => b.ownerId !== playerId);
+    this.roundPlayers.delete(playerId);
+    if (profile.externalId) {
+      this.participants?.delete(profile.externalId);
+      this.nextPlayers?.delete(profile.externalId);
+    }
+    if (this.currentLeaderId === playerId) {
+      this.currentLeaderId = null;
+      this.leaderHoldSec = 0;
+      this.crownPos = null;
+    }
+    this.saveLocalSnapshot();
+    this.refreshUI();
   }
 
   showGiftAlert(gift, user, effect, count, pending = '') {
@@ -652,7 +675,7 @@ class BroadcastArena extends TerritoryArenaGame {
       else this.renderReady();
     } else if (this.phase === 'active') {
       this.updatePhysics(dt, now, elapsed / 1000);
-      if (!this.roundEnded && !this.getAlivePlayers().length) this.startNewRound();
+      if (!this.roundEnded && this.roundPlayers.size > 0 && !this.getAlivePlayers().length) this.startNewRound();
       if (!this.paused && !this.roundEnded && now - (this.lastRewardsCheck || 0) > 750) {
         this.lastRewardsCheck = now;
         this.flushLikeBonuses();
